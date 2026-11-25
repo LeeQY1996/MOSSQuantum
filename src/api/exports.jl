@@ -87,3 +87,5 @@ export parameter_shift_rule, estimate_gradient, GradientEstimate
 export ExecutionPlan, BoundExecutionPlan, ExecutionWorkspace, prepare_execution, bind_execution
 export EstimationPlan, BoundEstimationPlan, prepare_estimation, VarianceAllocation, AdaptiveEstimate
 export ExperimentResult, run_sweep, ShotBudget, ShotBudgetExceeded, remaining_shots, required_shots
+
+export OpenQASMProgram, parse_qasm, read_qasm, write_qasm

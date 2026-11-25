@@ -14,6 +14,7 @@ MOSSQuantum merges the circuit representation of [QuantumCircuits.jl](https://gi
 
 ## Features
 
+- Import, run, and export gate-level circuits with the [OpenQASM 3.0 interface](docs/openqasm.md).
 - **Quantum circuit representation**: Single-qubit, two-qubit, and three-qubit gates, parametric gates, measurements, post-selection, and quantum channels (Kraus operators).
 - **State simulation**: Dense state vectors and density matrices, with dedicated batch representations, gate execution, and Kraus noise. CPU pure-state trajectories provide independent noisy shots and optional threaded execution.
 - **Differentiation**: Replaceable explicit gradient methods and optional Zygote integration, including shared-parameter pure/mixed batches with unitary gates and fixed noise, supported expectations, and pure-state qubit encoding. Stochastic execution and trainable noise parameters have no AD contract.

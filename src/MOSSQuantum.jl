@@ -97,6 +97,7 @@ include("observables/circuit_estimation.jl")
 include("observables/estimation_plans.jl")
 include("execution/experiments.jl")
 include("api/execution_capability.jl")
+include("openqasm/OpenQASM.jl")
 
 # Differentiation and partial trace.
 include("differentiation/circuit.jl")
