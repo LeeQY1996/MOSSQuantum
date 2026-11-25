@@ -1,24 +1,42 @@
+const _FUSION_WIDTHS = 1:5
+
+function _check_fusion_width(max_qubits)
+    max_qubits in _FUSION_WIDTHS || throw(ArgumentError("max_qubits must be between 1 and 5."))
+end
+
 """
     fuse_gates(circuit::QCircuit; max_qubits::Int=5) -> QCircuit
+    fuse_gates(circuit::QCircuit, CPUBackend(); max_qubits::Int=2) -> QCircuit
 
 Combine adjacent nonparameterized gates while their combined support contains at
 most `max_qubits` qubits. The returned circuit has the same operation order and
 leaves the input circuit unchanged. Parameterized gates, channels, measurements,
 and postselections separate fusion blocks; nested circuits are fused recursively.
-`max_qubits` must be between 1 and the simulator limit of 5.
+`max_qubits` must be between 1 and the simulator limit of 5. Pass `CPUBackend()`
+to use the same gate eligibility rules as `simulate(...; fusion=true)` when preparing
+a circuit for reuse. Expand gate-matched noise on the original circuit first.
 """
 function fuse_gates(circuit::QCircuit; max_qubits::Int=5)
-    1 <= max_qubits <= 5 || throw(ArgumentError("max_qubits must be between 1 and 5."))
-    result = QCircuit()
+    _check_fusion_width(max_qubits)
+    return _fuse_gates!(QCircuit(), circuit, max_qubits, _ -> true)
+end
+
+function fuse_gates(circuit::QCircuit, ::CPUBackend; max_qubits::Int=2)
+    _check_fusion_width(max_qubits)
+    _check_cpu_gate_positions(circuit)
+    return _fuse_execution(circuit, max_qubits)
+end
+
+function _fuse_gates!(result, operations, max_qubits, can_fuse)
     pending = nothing
-    for operation in circuit
-        eligible = operation isa Gate && parameters(operation) === nothing && nqubits(operation) <= max_qubits
+    for operation in operations
+        eligible = operation isa Gate && parameters(operation) === nothing && nqubits(operation) <= max_qubits && can_fuse(operation)
         if !eligible
             if pending !== nothing
                 push!(result, pending)
                 pending = nothing
             end
-            push!(result, operation isa QCircuit ? fuse_gates(operation; max_qubits=max_qubits) : operation)
+            push!(result, operation isa QCircuit ? _fuse_gates!(QCircuit(), operation, max_qubits, can_fuse) : operation)
         elseif pending === nothing
             pending = operation
         else

@@ -229,7 +229,7 @@ function _check_noise_execution(circuit, initial, chosen, method, indices, error
 end
 
 function _execute_noisy(circuit, initial; shots, qubits, rng, backend, noise_model,
-                        readout, method, result, parallel, chunk_size, classical=nothing)
+                        readout, method, result, parallel, chunk_size, classical=nothing, fusion=false, max_qubits=2)
     count_shots = _execution_shots(shots)
     result in (:full,:counts) || throw(ArgumentError("result must be :full or :counts"))
     chunk_size isa Integer && !(chunk_size isa Bool) && chunk_size > 0 || throw(ArgumentError("chunk_size must be a positive integer"))
@@ -238,7 +238,14 @@ function _execute_noisy(circuit, initial; shots, qubits, rng, backend, noise_mod
     indices = _readout_qubits(initial,qubits)
     flat,expanded = _check_noise_execution(circuit,initial,backend,method,indices,errors;classical=classical)
     deterministic = method isa DensityMatrixEvolution && _shot_deterministic(circuit)
-    prepared = deterministic && count_shots > 0 ? simulate(circuit,initial; backend=backend,rng=rng).state : nothing
+    if fusion && count_shots > 0
+        if deterministic
+            circuit = _fuse_execution(circuit, max_qubits)
+        else
+            flat = _fuse_execution(flat, max_qubits)
+        end
+    end
+    prepared = deterministic && count_shots > 0 ? simulate(circuit,initial; backend,rng).state : nothing
     distribution = isnothing(prepared) ? nothing : _prepare_validated_terminal_sampling(backend,prepared,expanded)
     workspace = method isa KrausTrajectory && !parallel ? _trajectory_workspace(initial,flat) : nothing
     return _execute_prepared(initial,backend,errors,method,indices,flat,expanded,deterministic,distribution,
@@ -314,17 +321,19 @@ function execute(program::NoisyCircuit, initial::AbstractQuantumState; noise_mod
     return execute(program.circuit,initial; readout=vcat(program.readout,errors),kwargs...)
 end
 
-function _simulate_noisy(circuit,initial; backend,rng,noise_model,readout,method,classical=nothing)
+function _simulate_noisy(circuit,initial; backend,rng,noise_model,readout,method,classical=nothing,fusion=false, max_qubits=2)
     circuit,errors = _noise_configuration(circuit,noise_model,readout)
     flat,expanded = _check_noise_execution(circuit,initial,backend,method,Int[],errors;classical=classical,mode=:simulate)
     if _stochastic_noise_method(method) || _has_classical(circuit) || !isnothing(classical)
         _has_postselection(circuit) && throw(ArgumentError(
             "trajectory/classical simulate does not force post-selection; use execute for physical rejection"))
+        fusion && (flat = _fuse_execution(flat, max_qubits))
         state,records,register = _noise_attempt(flat,initial,backend,rng,errors,expanded,true,method;final_state=true,classical=classical)
         return SimulationResult(state,records,register)
     end
     # Preserve simulate's historical forced-conditional post-selection contract.
-    prepared = simulate(circuit,initial;backend=backend,rng=rng)
+    fusion && (circuit = _fuse_execution(circuit, max_qubits))
+    prepared = simulate(circuit,initial;backend,rng)
     return SimulationResult(prepared.state, _reported_measurements(prepared.measurements, errors, rng))
 end
 

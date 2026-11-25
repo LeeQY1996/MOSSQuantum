@@ -59,6 +59,21 @@ Conditional(key,instruction; value=1,source=:reported,otherwise=QCircuit())
 
 寄存器分别保留报告值与物理值，条件默认读取报告值；第一经典键是整数的最低有效位。`QMeasure(i; key=:m,auto_reset=false)` 写入该键；`classical_register(records)` 从记录恢复寄存器，`classical_counts(result; ...)` 统计经典输出。未定义键不能被读取。条件分支在 `simulate`/`execute` 中执行，直接 `apply!` 不提供经典控制语义。
 
+## CPU 态矢量的静态门融合
+
+`simulate(c, ψ; fusion=true)` 和 `execute(c, ψ; shots=1000, fusion=true)` 可在单个浮点 CPU 态矢量上启用静态门融合。默认值为 `false`。`max_qubits` 指定一个融合块最多覆盖多少个不同比特，可取 1–5，默认 2。只传块宽不会开启融合。原本就比块宽更宽的门单独执行。每次调用按原顺序合并相邻固定门，逐 shot 执行时复用这些矩阵。小线路上，合成矩阵的时间可能超过节省的演化时间。
+
+当前执行器融合 MOSSQuantum 自带的双精度幺正门（含符合条件的 `QuantumGate`）。含参门、测量、后选择、噪声通道和条件分支都是分块边界。按门匹配的噪声规则在融合前展开；条件分支体保留原有的逐门执行。
+
+```julia
+simulate(c, ψ; fusion=true, max_qubits=3)
+execute(c, ψ; shots=1000, fusion=true, max_qubits=3)
+
+# 固定的理想线路可以按相同的 CPU 选门规则预融合，供多组初态复用。
+fused = MOSSQuantum.Utilities.fuse_gates(c, CPUBackend(); max_qubits=3)
+simulate(fused, ψ)
+```
+
 ## 噪声配置
 
 | 接口 | 输入与结果 |

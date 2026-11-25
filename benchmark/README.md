@@ -16,6 +16,10 @@ The generated `benchmark/Manifest.toml` records the resolved dependencies for a 
 
 ## Run the workloads
 
+### Static CPU gate fusion
+
+Run `julia --project=. --threads=1 benchmark/execution_fusion.jl` from the repository root. The script compares the same fixed-gate circuits with fusion off and on, checks final states and seeded counts, and reports median wall time across seven warmed calls. The `execute` workload takes 1,000 shots on two output qubits. Both timings include block construction.
+
 ### Repeated scalar objectives and replaceable gradients
 
 `repeated_evaluation.jl` measures the public execution/gradient interfaces in an

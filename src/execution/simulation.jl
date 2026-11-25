@@ -216,26 +216,51 @@ a backend may execute a record-free circuit in bulk.
 simulate_circuit!(backend::AbstractBackend, circuit::QCircuit, state, rng,
                   records::Vector{MeasurementRecord}) = _simulate!(circuit, state, backend, rng, records)
 
+_supports_execution_fusion(chosen, state) = chosen isa CPUBackend && state isa StateVector &&
+    _cpu_storage_supported(storage(state)) && real(eltype(state)) <: AbstractFloat
+
+function _check_execution_fusion(chosen, state, fusion, max_qubits)
+    Utilities._check_fusion_width(max_qubits)
+    !fusion || _supports_execution_fusion(chosen, state) ||
+        throw(ArgumentError("fusion=true requires a floating-point CPU StateVector"))
+end
+
+# Preserve custom gate dispatch and per-gate normalization for reduced-precision matrices.
+function _can_fuse_for_execution(gate)
+    return parentmodule(typeof(gate)) === QuantumCircuits &&
+        eltype(gate) in (Float64, ComplexF64) && nparameters(gate) == 0 &&
+        _execution_preserves_weight(gate, QuantumCircuits._channel_tolerance(eltype(gate), nothing))
+end
+
+# The noise executor has already compiled channels and conditionals in its operation list.
+_fuse_execution(circuit::QCircuit, max_qubits::Int=2) =
+    Utilities._fuse_gates!(QCircuit(), circuit, max_qubits, _can_fuse_for_execution)
+_fuse_execution(operations::Vector, max_qubits::Int) =
+    Utilities._fuse_gates!(Any[], operations, max_qubits, _can_fuse_for_execution)
+
 """
     simulate(circuit, initial_state; backend=backend(initial_state), rng=Random.default_rng())
 
 Execute a circuit on a copy of its initial state and retain measurement records.
 Type promotion can replace the state wrapper. This stochastic execution API does
 not define automatic derivatives; analytic circuit application remains available
-through `circuit * state` and `expectation`.
+through `circuit * state` and `expectation`. Set `fusion=true` on a floating-point
+CPU StateVector to combine adjacent fixed gates on up to `max_qubits` qubits (1–5, default 2).
 """
 function simulate(circuit::QCircuit, state; backend=MOSSQuantum.backend(state), rng::Random.AbstractRNG=Random.default_rng(),
-                  noise_model=nothing, readout=ReadoutError[], method=DensityMatrixEvolution(), classical=nothing)
+                  noise_model=nothing, readout=ReadoutError[], method=DensityMatrixEvolution(), classical=nothing, fusion::Bool=false, max_qubits::Int=2)
     QuantumCircuits._require_bound_parameters(circuit)
+    _check_execution_fusion(backend, state, fusion, max_qubits)
     checked = method isa AbstractNoiseMethod && _stochastic_noise_method(method) && !(method isa KrausTrajectory) ?
         _stochastic_validation_circuit(circuit) : circuit
     validate_backend_execution(backend, checked, state, method; mode=:simulate)
     if _has_classical(circuit) || !isnothing(classical) || !isnothing(noise_model) || readout isa ReadoutError || !isempty(readout) || !(method isa DensityMatrixEvolution)
-        return _simulate_noisy(circuit,state;backend,rng,noise_model,readout,method,classical)
+        return _simulate_noisy(circuit,state;backend,rng,noise_model,readout,method,classical,fusion,max_qubits)
     end
     supports(backend, circuit, state) || throw(UnsupportedOperation(backend, circuit, state, :apply))
     validate_positions(circuit, nqubits(state))
     records = MeasurementRecord[]
+    fusion && (circuit = _fuse_execution(circuit, max_qubits))
     result = simulate_circuit!(backend, circuit, copy(state), rng, records)
     result isa AbstractQuantumState ||
         throw(ArgumentError("simulate_circuit! must return an AbstractQuantumState"))
@@ -244,8 +269,9 @@ end
 
 function simulate(circuit::QCircuit, state::Union{BatchStateVector,BatchDensityMatrix}; backend=MOSSQuantum.backend(state),
                   rng::Random.AbstractRNG=Random.default_rng(), noise_model=nothing,
-                  readout=ReadoutError[], method=DensityMatrixEvolution(), classical=nothing)
+                  readout=ReadoutError[], method=DensityMatrixEvolution(), classical=nothing, fusion::Bool=false, max_qubits::Int=2)
     QuantumCircuits._require_bound_parameters(circuit)
+    _check_execution_fusion(backend, state, fusion, max_qubits)
     validate_backend_execution(backend, circuit, state, method; mode=:simulate)
     if _has_classical(circuit) || !isnothing(classical) || !isnothing(noise_model) || readout isa ReadoutError || !isempty(readout) || !(method isa DensityMatrixEvolution)
         circuit,errors = _noise_configuration(circuit,noise_model,readout)

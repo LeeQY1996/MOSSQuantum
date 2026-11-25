@@ -158,7 +158,7 @@ end
 """
     execution_capability(backend, circuit, state; mode=:simulate, method=DensityMatrixEvolution(),
                          qubits=nothing, readout=ReadoutError[], classical=nothing,
-                         noise_model=nothing, result=:full, parallel=false,
+                         noise_model=nothing, result=:full, parallel=false, fusion=false, max_qubits=2,
                          observable=nothing, grouping=:qwc, shots=nothing)
 
 Statically inspect an execution request without evolving the state, expanding
@@ -179,9 +179,16 @@ use an already expanded circuit to inspect its individual instructions.
 function execution_capability(b::AbstractBackend, circuit::QCircuit, state::AbstractQuantumState;
         mode::Symbol=:simulate, method=DensityMatrixEvolution(), qubits=nothing,
         readout=ReadoutError[], classical=nothing, noise_model=nothing,
-        result::Symbol=:full, parallel::Bool=false, observable=nothing,
+        result::Symbol=:full, parallel::Bool=false, fusion::Bool=false, max_qubits::Int=2, observable=nothing,
         grouping::Symbol=:qwc, atol::Real=0, max_terms::Integer=100_000, shots=nothing)
     mode in (:apply,:simulate,:execute,:estimate) || throw(ArgumentError("invalid execution capability mode"))
+    if !(max_qubits in Utilities._FUSION_WIDTHS)
+        return ExecutionCapability(:unsupported, [CapabilityIssue(:unsupported, (), "max_qubits must be between 1 and 5")], Type[])
+    end
+    if fusion && (!(mode in (:simulate, :execute)) || !_supports_execution_fusion(b, state))
+        reason = "fusion=true requires simulate or execute with a floating-point CPU StateVector"
+        return ExecutionCapability(:unsupported, [CapabilityIssue(:unsupported, (), reason)], Type[])
+    end
     if mode !== :execute && !isnothing(qubits)
         return ExecutionCapability(:unsupported,
             CapabilityIssue[CapabilityIssue(:unsupported,(),"qubits is only accepted for execute; estimate selects qubits by measurement group")],Type[])

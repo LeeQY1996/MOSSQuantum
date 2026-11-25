@@ -3,7 +3,7 @@ module Utilities
 using ..MOSSQuantum: StateVector, DensityMatrix, storage, qstate, rand_state
 using ..MOSSQuantum: apply!, expectation, onehot_encoding, amplitude, amplitudes
 using ..MOSSQuantum: norm, dot, normalize!, normalize, partial_tr, permute
-using ..MOSSQuantum: ishermitian
+using ..MOSSQuantum: ishermitian, CPUBackend, _check_cpu_gate_positions, _fuse_execution
 using ..QuantumCircuits, ..QuantumCircuits.Gates
 
 export heisenberg_1d, heisenberg_2d, ising_1d, ising_2d, ground_state, time_evolution

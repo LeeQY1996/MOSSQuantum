@@ -191,19 +191,22 @@ Measurement auto-reset behavior is taken from each `QMeasure` instruction.
 For deterministic gate/Kraus circuits, evolve once and sample the final
 distribution. For batches, return one `ShotResult` per member, with the full
 `shots` budget for each member and a shared RNG consumed in member order.
+Set `fusion=true` on a floating-point CPU StateVector to prepare static gate blocks once per call.
+`max_qubits` limits their width (1–5, default 2).
 This API has no automatic differentiation contract.
 """
 function execute(circuit::QCircuit, initial_state::AbstractQuantumState;
                  shots::Integer, qubits=1:nqubits(initial_state),
                  rng::Random.AbstractRNG=Random.default_rng(), backend=MOSSQuantum.backend(initial_state),
                  noise_model=nothing, readout=ReadoutError[], method=DensityMatrixEvolution(),
-                 result::Symbol=:full, parallel::Bool=false, chunk_size::Integer=256, classical=nothing)
+                 result::Symbol=:full, parallel::Bool=false, chunk_size::Integer=256, classical=nothing, fusion::Bool=false, max_qubits::Int=2)
     QuantumCircuits._require_bound_parameters(circuit)
+    _check_execution_fusion(backend, initial_state, fusion, max_qubits)
     chunk_size > 0 && !(chunk_size isa Bool) || throw(ArgumentError("chunk_size must be positive"))
     if _has_classical(circuit) || !isnothing(classical) || !isnothing(noise_model) || readout isa ReadoutError || !isempty(readout) ||
        !(method isa DensityMatrixEvolution) || result !== :full || parallel
         return _execute_noisy(circuit,initial_state; shots,qubits,rng,backend,noise_model,
-                              readout,method,result,parallel,chunk_size,classical)
+                              readout,method,result,parallel,chunk_size,classical,fusion,max_qubits)
     end
     count_shots = _execution_shots(shots)
     indices = _check_shot_execution(circuit, initial_state, backend, qubits)
@@ -213,8 +216,10 @@ function execute(circuit::QCircuit, initial_state::AbstractQuantumState;
     output = Matrix{Int}(undef, count_shots, length(indices))
     if count_shots == 0
         return ShotResult(0, indices, output, Dict{String,Int}(), records, accepted)
-    elseif _shot_deterministic(circuit)
-        final_state = simulate(circuit, initial_state; backend=backend, rng=rng).state
+    end
+    fusion && (circuit = _fuse_execution(circuit, max_qubits))
+    if _shot_deterministic(circuit)
+        final_state = simulate(circuit, initial_state; backend, rng).state
         nqubits(final_state) == nqubits(initial_state) ||
             throw(DimensionMismatch("shot execution must preserve the register size"))
         output = _shot_samples(rng, final_state, backend, count_shots, indices; validated=true)
@@ -242,8 +247,9 @@ function execute(circuit::QCircuit, initial_state::Union{BatchStateVector,BatchD
                  shots::Integer, qubits=1:nqubits(initial_state),
                  rng::Random.AbstractRNG=Random.default_rng(), backend=MOSSQuantum.backend(initial_state),
                  noise_model=nothing, readout=ReadoutError[], method=DensityMatrixEvolution(),
-                 result::Symbol=:full, parallel::Bool=false, chunk_size::Integer=256, classical=nothing)
+                 result::Symbol=:full, parallel::Bool=false, chunk_size::Integer=256, classical=nothing, fusion::Bool=false, max_qubits::Int=2)
     QuantumCircuits._require_bound_parameters(circuit)
+    _check_execution_fusion(backend, initial_state, fusion, max_qubits)
     _execution_shots(shots)
     result in (:full,:counts) || throw(ArgumentError("result must be :full or :counts"))
     chunk_size > 0 && !(chunk_size isa Bool) || throw(ArgumentError("chunk_size must be positive"))
