@@ -42,20 +42,19 @@ function _check_batch_density_channel(operation::QuantumMap,
     return nothing
 end
 
-function _batch_density_execution_type(operation, state::BatchDensityMatrix)
-    T = eltype(state)
+function _batch_density_execution_type(operation, ::Type{T}) where T
     # Keep the state's floating precision, as scalar density execution does.
     # A Float32 state can already carry Float32 trace roundoff; widening its
     # wrapper after a Float64 gate would misrepresent that numerical accuracy.
     if typeof(real(zero(T))) <: AbstractFloat
-        return T <: Real && eltype(operation) <: Complex ? Complex{T} : T
+        return _cpu_execution_eltype(operation, T)
     end
     return promote_type(T, eltype(operation))
 end
 
 function _cpu_apply!(operation::Gate, state::BatchDensityMatrix)
     _check_batch_density_gate(operation, state)
-    T = _batch_density_execution_type(operation, state)
+    T = _batch_density_execution_type(operation, eltype(state))
     state = T == eltype(state) ? state : convert(BatchDensityMatrix{T}, state)
     data, nq = storage(state), nqubits(state)
     _run_batch_columns!(data, batch_size(state)) do b
@@ -67,7 +66,7 @@ end
 function _cpu_apply!(operation::QuantumMap, state::BatchDensityMatrix)
     QuantumCircuits._validate_channel_data(operation)
     _check_batch_density_channel(operation, state)
-    T = _batch_density_execution_type(operation, state)
+    T = _batch_density_execution_type(operation, eltype(state))
     state = T == eltype(state) ? state : convert(BatchDensityMatrix{T}, state)
     data, nq = storage(state), nqubits(state)
     _run_batch_columns!(data, batch_size(state)) do b
@@ -84,7 +83,7 @@ end
 function apply_dagger!(operation::QuantumMap, state::BatchDensityMatrix)
     _require_cpu_storage(state, operation)
     _check_batch_density_channel(operation, state)
-    T = _batch_density_execution_type(operation, state)
+    T = _batch_density_execution_type(operation, eltype(state))
     state = T == eltype(state) ? state : convert(BatchDensityMatrix{T}, state)
     data, nq = storage(state), nqubits(state)
     _run_batch_columns!(data, batch_size(state)) do b

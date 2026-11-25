@@ -48,7 +48,8 @@ function _trajectory_channel(channel::QuantumMap)
     mixture = all(isapprox(k'*k, p*Matrix{eltype(k)}(I,d,d); atol=tolerance*p,rtol=0)
                   for (k,p) in zip(matrices,weights))
     if mixture
-        gates = QuantumGate[QuantumGate(positions(channel), k/sqrt(p))
+        T = typeof(float(real(zero(eltype(channel)))))
+        gates = QuantumGate[QuantumGate(positions(channel), k / T(sqrt(p)))
                             for (k,p) in zip(matrices,weights) if p > 0]
         return _TrajectoryChannel(gates,filter(>(0),weights))
     end
@@ -98,7 +99,7 @@ end
 function _trajectory_apply!(channel::_TrajectoryChannel, state::StateVector, rng, scratch, weight_storage)
     if !isnothing(channel.weights)
         j = discrete_sample(rng,channel.weights)
-        state = apply!(CPUBackend(),channel.gates[j],state)
+        state = _execution_apply!(CPUBackend(),channel.gates[j],state)
     else
         weights = view(weight_storage,1:length(channel.gates))
         for (j,g) in enumerate(channel.gates)
@@ -116,9 +117,11 @@ end
 _apply_stochastic_channel!(channel::_TrajectoryChannel, backend, state, rng, workspace) =
     _trajectory_apply!(channel,state,rng,workspace.scratch,workspace.weights)
 
+_trajectory_element_type(::Type{T}) where T = Complex{typeof(float(real(zero(T))))}
+
 function _trajectory_workspace(initial,flat)
-    T = typeof(float(real(zero(eltype(initial)))))
-    state = StateVector{Complex{T}}(initial;copy=true)
+    T = _trajectory_element_type(eltype(initial))
+    state = StateVector{T}(initial;copy=true)
     maxbranches = _max_kraus_branches(flat)
     return (state=state,scratch=similar(storage(state)),weights=zeros(Float64,maxbranches))
 end
@@ -149,7 +152,7 @@ function _noise_evolve(flat,state,chosen,rng,errors,records,register,keep_record
                 record.probability,record.kind,reported,key))
             instruction isa QSelect && outcome != instruction.state && return state,false
         else
-            state = apply!(chosen,instruction,state)
+            state = _execution_apply!(chosen,instruction,state)
         end
         state isa AbstractQuantumState || throw(ArgumentError("noise execution must return a quantum state"))
         nqubits(state) == register_size || throw(DimensionMismatch("noise execution must preserve the register"))
@@ -174,7 +177,7 @@ function _noise_attempt(flat,initial,chosen,rng,errors,expanded,keep_records,met
         keep_records,method,workspace,nqubits(initial))
     accepted || return nothing,records,register
     final_state && return state,records,register
-    draws = _shot_samples(rng,state,chosen,1,expanded)
+    draws = _shot_samples(rng,state,chosen,1,expanded; validated=true)
     _readout_samples!(draws,expanded,errors,rng)
     return vec(draws),records,register
 end
@@ -221,7 +224,7 @@ function _check_noise_execution(circuit, initial, chosen, method, indices, error
     expanded = _readout_register(errors,indices,nqubits(initial))
     flat = _noise_preflight!(Any[],circuit,initial,chosen,method)
     checked = _stochastic_noise_method(method) && !(method isa KrausTrajectory) ? _stochastic_validation_circuit(circuit) : circuit
-    _check_shot_execution(checked,initial,chosen,expanded;classical=classical,mode=mode)
+    _check_shot_execution(checked,initial,chosen,expanded;classical,mode,method)
     return flat,expanded
 end
 
@@ -236,7 +239,7 @@ function _execute_noisy(circuit, initial; shots, qubits, rng, backend, noise_mod
     flat,expanded = _check_noise_execution(circuit,initial,backend,method,indices,errors;classical=classical)
     deterministic = method isa DensityMatrixEvolution && _shot_deterministic(circuit)
     prepared = deterministic && count_shots > 0 ? simulate(circuit,initial; backend=backend,rng=rng).state : nothing
-    distribution = isnothing(prepared) ? nothing : prepare_terminal_sampling(backend,prepared,expanded)
+    distribution = isnothing(prepared) ? nothing : _prepare_validated_terminal_sampling(backend,prepared,expanded)
     workspace = method isa KrausTrajectory && !parallel ? _trajectory_workspace(initial,flat) : nothing
     return _execute_prepared(initial,backend,errors,method,indices,flat,expanded,deterministic,distribution,
         classical;count_shots,rng,result,parallel,chunk_size,workspace)
@@ -322,10 +325,12 @@ function _simulate_noisy(circuit,initial; backend,rng,noise_model,readout,method
     end
     # Preserve simulate's historical forced-conditional post-selection contract.
     prepared = simulate(circuit,initial;backend=backend,rng=rng)
-    records = [MeasurementRecord(r.position,r.outcome,r.probability,r.kind,
-        _reported_outcome(r.position,r.outcome,errors,rng)) for r in prepared.measurements]
-    return SimulationResult(prepared.state,records)
+    return SimulationResult(prepared.state, _reported_measurements(prepared.measurements, errors, rng))
 end
+
+_reported_measurements(records, errors, rng) =
+    MeasurementRecord[MeasurementRecord(r.position, r.outcome, r.probability, r.kind,
+        _reported_outcome(r.position, r.outcome, errors, rng), r.key) for r in records]
 
 function simulate(program::NoisyCircuit,initial; noise_model=nothing,readout=ReadoutError[],kwargs...)
     isnothing(noise_model) || throw(ArgumentError("noise is already expanded"))

@@ -109,6 +109,10 @@ Backend-specific circuit `apply!` implementations should call it themselves.
 validate_backend_execution(::AbstractBackend, circuit::QCircuit, ::AbstractQuantumState;
                            mode::Symbol=:apply) = QuantumCircuits._require_bound_parameters(circuit)
 
+"""Mode-specific preflight with the selected evolution method. Existing backend hooks remain the fallback."""
+validate_backend_execution(backend::AbstractBackend, circuit::QCircuit, state::AbstractQuantumState, method;
+                           mode::Symbol=:apply) = validate_backend_execution(backend, circuit, state; mode)
+
 # Dense state families; CPU support also requires an eligible storage layout.
 const _DenseCPUState = Union{StateVector,DensityMatrix,BatchStateVector,BatchDensityMatrix}
 

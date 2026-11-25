@@ -10,9 +10,11 @@ using MOSSQuantum: _batch_circuit_adjoint, _batch_expectation_adjoint, _batch_qu
 using MOSSQuantum: _apply_throw_impl, _apply_keep_impl, _apply_impl
 
 @adjoint *(circuit::QCircuit, x::Union{StateVector, DensityMatrix}) = _circuit_adjoint(circuit, x)
-@adjoint apply!(circuit::QCircuit, x::Union{StateVector, DensityMatrix}) = _circuit_adjoint(circuit, x)
 @adjoint *(circuit::QCircuit, state::Union{BatchStateVector,BatchDensityMatrix}) = _batch_circuit_adjoint(circuit, state)
-@adjoint apply!(circuit::QCircuit, state::Union{BatchStateVector,BatchDensityMatrix}) = _batch_circuit_adjoint(circuit, state)
+
+_reject_circuit_mutation() = throw(ArgumentError("Use circuit * state when differentiating a circuit with Zygote. apply! mutates its input state."))
+@adjoint apply!(circuit::QCircuit, state::MOSSQuantum._DenseCPUState; kwargs...) = _reject_circuit_mutation()
+@adjoint apply!(backend::CPUBackend, circuit::QCircuit, state::MOSSQuantum._DenseCPUState; kwargs...) = _reject_circuit_mutation()
 @adjoint qubit_encoding(::Type{T}, values::Vector{<:Real}) where {T<:Number} = _qubit_encoding_adjoint(T, values)
 @adjoint batch_qubit_encoding(::Type{T}, values::AbstractMatrix{<:Real}) where {T<:Number} = begin
     result, back = _batch_qubit_encoding_adjoint(T, values)
@@ -28,14 +30,14 @@ end
 @adjoint expectation(m::QubitsOperator, state::Union{StateVector, DensityMatrix}) = _qop_expec_util(m, state)
 @adjoint expectation(m::Union{QubitsTerm,QubitsOperator}, state::Union{BatchStateVector,BatchDensityMatrix}) = _batch_expectation_adjoint(m, state)
 
-@adjoint bind_parameters(template::QCircuit, values::AbstractVector{<:Real}) = begin
+@adjoint bind_parameters(template::QCircuit, values::AbstractVector{<:Real}; parameter_order=nothing) = begin
     if MOSSQuantum.QuantumCircuits._has_parameterized(template)
-        compiled = compile_parameters(template)
+        compiled = compile_parameters(template; parameter_order)
         bound = bind_parameters(compiled.template, values, compiled.parameter_map)
         return bound, gradient -> (nothing,
             isnothing(gradient) ? nothing : Zygote.ProjectTo(values)(accumulate_parameter_gradients(compiled.parameter_map, gradient)))
     end
-    bound = bind_parameters(template, values)
+    bound = bind_parameters(template, values; parameter_order)
     return bound, gradient -> (nothing, isnothing(gradient) ? nothing : Zygote.ProjectTo(values)(gradient))
 end
 

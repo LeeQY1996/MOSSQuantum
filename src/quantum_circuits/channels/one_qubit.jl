@@ -61,18 +61,25 @@ end
 """A mixture of unitary matrices with finite, nonnegative probabilities summing to one."""
 function MixedUnitary(pos, unitaries::AbstractVector{<:AbstractMatrix}, probabilities::AbstractVector{<:Real})
     length(unitaries) == length(probabilities) && !isempty(unitaries) || throw(ArgumentError("unitaries and probabilities must match"))
-    weights = Float64[_noise_probability(p,"probability") for p in probabilities]
+    T = promote_type(map(eltype, unitaries)..., Float64)
+    weights = real(T)[_noise_probability(p,"probability") for p in probabilities]
     tolerance = max(_channel_tolerance(eltype(probabilities), nothing), 1e-14)
     isapprox(sum(weights), 1; atol=tolerance, rtol=0) || throw(ArgumentError("probabilities must sum to one"))
     weights ./= sum(weights)
-    for u in unitaries
+    ks = map(unitaries, weights) do u, p
         size(u,1) == size(u,2) && all(isfinite,u) || throw(ArgumentError("unitaries must be finite square matrices"))
-        isapprox(u'*u, Matrix{eltype(u)}(I,size(u)...); atol=_channel_tolerance(eltype(u), nothing), rtol=0) ||
+        input_tolerance = _channel_tolerance(eltype(u), nothing)
+        isapprox(u'*u, Matrix{eltype(u)}(I,size(u)...); atol=input_tolerance, rtol=0) ||
             throw(ArgumentError("matrix is not unitary"))
+        converted = Matrix{T}(u)
+        if input_tolerance > _channel_tolerance(T, nothing)
+            # Widening retains the rounding error. Keep the column phases when reorthogonalizing.
+            factor = qr(converted)
+            converted = Matrix(factor.Q) * Diagonal(sign.(diag(factor.R)))
+        end
+        return sqrt(p) * converted
     end
-    T = promote_type(map(eltype, unitaries)..., eltype(weights))
-    ks = [Matrix{T}(sqrt(p)*u) for (p,u) in zip(weights,unitaries)]
-    return QuantumMap(pos isa Int ? (pos,) : Tuple(pos), ks; check_tp=true, atol=max(tolerance, _channel_tolerance(T,nothing)))
+    return QuantumMap(pos isa Int ? (pos,) : Tuple(pos), ks; check_tp=true)
 end
 
 """Generalized amplitude damping; `excited_population` is the equilibrium |1⟩ population."""
@@ -101,13 +108,20 @@ Relax population with T1 and coherence with T2, using a common time unit.
 Positive infinite lifetimes are supported; require T2 ≤ 2T1 and finite duration ≥ 0.
 """
 function ThermalRelaxation(pos::Int; T1::Real, T2::Real, duration::Real, excited_population::Real=0)
-    T1 > 0 && T2 > 0 && T2/2 <= T1 || throw(ArgumentError("require positive T1/T2 and T2 ≤ 2T1"))
+    T1 > 0 && T2 > 0 || throw(ArgumentError("T1 and T2 must be positive"))
     isfinite(duration) && duration >= 0 || throw(ArgumentError("duration must be finite and nonnegative"))
     e = _noise_probability(excited_population,"excited_population")
     T1,T2,duration,e = promote(float(T1),float(T2),float(duration),e)
-    γ = -expm1(-duration/T1)
-    inverse_phi = max(zero(float(T2)), inv(T2)-inv(T1)/2)
-    phase = PhaseDamping(pos; γ=-expm1(-2duration*inverse_phi))
-    amplitude = GeneralizedAmplitudeDamping(pos; γ=γ, excited_population=e)
-    return QuantumMap(pos, [b*a for a in kraus_matrices(amplitude) for b in kraus_matrices(phase)]; check_tp=true)
+    relaxation = duration / T1
+    retained = exp(-relaxation / 2)
+    transition = sqrt(-expm1(-relaxation))
+    ratio = isinf(T1) ? zero(T1) : (T2 / T1) / 2
+    ratio <= 1 || throw(ArgumentError("T2 must be at most 2T1"))
+    scale = 1 - ratio
+    coherence = duration / T2
+    dephasing = isfinite(coherence) ? coherence * scale : duration * scale / T2
+    phase = ([1 0; 0 exp(-dephasing)], [0 0; 0 sqrt(-expm1(-2dephasing))])
+    amplitude = (sqrt(1-e)*[1 0; 0 retained], sqrt(1-e)*[0 transition; 0 0],
+                 sqrt(e)*[retained 0; 0 1], sqrt(e)*[0 0; transition 0])
+    return QuantumMap(pos, [b*a for a in amplitude for b in phase]; check_tp=true)
 end

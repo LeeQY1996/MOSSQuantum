@@ -17,6 +17,27 @@ MOSSQuantum.execution_capability_step(::CapabilityPromotingBackend, ::MOSSQuantu
     end
 end
 
+@testset "CPU capability tracks real-to-complex gate promotion" begin
+    circuit = QCircuit([YGate(1)])
+    for state in (StateVector(Float32, 1), DensityMatrix(Float32, 1),
+                  BatchStateVector(Float32, 1, 2), BatchDensityMatrix(Float32, 1, 2),
+                  BatchDensityMatrix(Int, 1, 2))
+        actual = simulate(circuit, state).state
+        @test eltype(actual) <: Complex
+        for mode in (:apply, :simulate, :execute)
+            report = execution_capability(circuit, state; mode)
+            @test report.status === :supported
+            @test report.final_state_types == Type[typeof(actual)]
+        end
+    end
+    initial = StateVector(Float32, 1)
+    for circuit in (QCircuit(), QCircuit([YGate(1)]))
+        method = KrausTrajectory()
+        report = execution_capability(circuit, initial; method)
+        @test report.final_state_types == Type[typeof(simulate(circuit, initial; method).state)]
+    end
+end
+
 @testset "configuration-level execution capability" begin
     backend = CPUBackend()
     initial = StateVector(2)

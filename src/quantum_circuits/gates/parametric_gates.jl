@@ -20,12 +20,24 @@ activate_parameters!(x::Gate) = x
 deactivate_parameter!(x::Gate, j::Int) = x
 deactivate_parameters!(x::Gate) = x
 
+function _check_reset_storage(x::Gate, values)
+	isempty(values) && return nothing
+	isnothing(is_parameters(x)) && return nothing
+	T = eltype(parameters(x))
+	all(v -> isfinite(convert(T, v)), values) ||
+		throw(ArgumentError("parameter values must remain finite in the instruction's parameter storage."))
+	return nothing
+end
+_check_reset_storage(x::AdjointQuantumGate, values) = _check_reset_storage(x.parent, values)
+
 function reset_parameters_util!(x::Gate, p::Vector{<:Real}, pos::Int)
 	n = nparameters(x)
 	(n == 0) && return pos
 	mask = is_parameters(x)
 	isnothing(mask) && throw(ArgumentError("$(typeof(x)) must implement reset_parameters!(instruction, values)."))
-	parameters(x)[mask] .= view(p, pos+1:(pos+n))
+	values = view(p, pos+1:pos+n)
+	_check_reset_storage(x, values)
+	parameters(x)[mask] .= values
 	return pos + n
 end
 

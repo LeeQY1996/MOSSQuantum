@@ -24,30 +24,36 @@ function _entropy(v::AbstractVector{<:Real})
     return -dot(a, log2.(a))
 end
 
-function entropy(v::AbstractArray{T, 1}) where {T <: Real}
-	a = _check_and_filter(v)
-	return -dot(a, log2.(a))
-end
+entropy(v::AbstractVector{<:Real}) = renyi_entropy(v)
 
-function renyi_entropy(v::AbstractArray{T, 1}; α::Real=1) where T
-	α = convert(T, α)
-	if α==one(α)
-	    return entropy(v)
-	else
-		a = _check_and_filter(v)
-		a = v.^(α)
-		return (1/(1-α)) * log2(sum(a))
-	end
-end
+"""
+    renyi_entropy(v::AbstractVector{<:Real}; α=1)
 
+Return the base-2 Rényi entropy of a normalized spectrum. Roundoff-sized
+negative eigenvalues are treated as zero. Orders zero, one, and infinity
+give the logarithm of the rank, von Neumann entropy, and min-entropy.
+A negative order gives infinite entropy if any eigenvalue is zero.
+"""
+function renyi_entropy(v::AbstractVector{<:Real}; α::Real=1)
+    isnan(α) && throw(ArgumentError("Rényi order must not be NaN"))
+    α = float(α)
+    total = sum(v; init=0)
+    tolerance = max(1e-12, 8eps(float(one(total))))
+    abs(total - 1) <= tolerance || throw(ArgumentError("spectrum must sum to one"))
+    all(p -> p >= -tolerance, v) || throw(ArgumentError("spectrum cannot have negative eigenvalues"))
+    probabilities = [float(p) for p in v if p > 0]
+    probabilities ./= sum(probabilities)
 
-function _check_and_filter(v::AbstractArray{<:Real}; tol::Real=1.0e-12)
-	(abs(sum(v) - 1) <= tol) || throw(ArgumentError("sum of singular values not equal to 1"))
-	oo = zero(eltype(v))
-	tol = convert(eltype(v), tol)
-	for item in v
-		((item < oo) && (-item > tol)) && throw(ArgumentError("negative singular values"))
-	end
-	# return [(abs(item) <= tol) ? oo : item for item in v]
-	return [item for item in v if abs(item) > tol] 
+    α == 0 && return log2(length(probabilities))
+    α == 1 && return -dot(probabilities, log2.(probabilities))
+    α < 0 && length(probabilities) < length(v) && return -log2(zero(first(probabilities)))
+    reference = α < 0 ? minimum(probabilities) : maximum(probabilities)
+    isinf(α) && return -log2(reference)
+    if abs(α - 1) < 0.5
+        deviation = sum(p * expm1((α - 1) * log(p)) for p in probabilities)
+        return -log1p(deviation) / ((α - 1) * log(one(deviation) + one(deviation)))
+    end
+    scaled_sum = α < 0 ? sum((reference / p)^(-α) for p in probabilities) :
+        sum((p / reference)^α for p in probabilities)
+    return (α / (1 - α)) * log2(reference) + log2(scaled_sum) / (1 - α)
 end

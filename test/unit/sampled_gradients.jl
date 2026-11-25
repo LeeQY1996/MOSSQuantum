@@ -1,5 +1,17 @@
 using Random, LinearAlgebra
 
+@testset "Large-angle rotation gradients" begin
+    θ = 1e17
+    single = ExpectationObjective(QCircuit([RyGate(1,0.;isparas=true)]),
+                                  QubitsTerm(1=>Z), StateVector(1))
+    controlled = ExpectationObjective(QCircuit([HGate(1),CRxGate(1,2,0.;isparas=true)]),
+                                      QubitsTerm(1=>X), StateVector(2))
+    for method in (AdjointGradient(), ParameterShift())
+        @test last(value_and_gradient(method,single,[θ]))[1] ≈ -sin(θ) atol=1e-12
+        @test last(value_and_gradient(method,controlled,[θ]))[1] ≈ -sin(θ/2)/2 atol=1e-12
+    end
+end
+
 @testset "Exact parameter-shift and independent shared slots" begin
     for construct in (RxGate,RyGate,RzGate,PHASEGate), inverse in (false,true)
         g = construct(1,.0;isparas=true)
@@ -39,6 +51,29 @@ using Random, LinearAlgebra
     measured = ExpectationObjective(QCircuit([RyGate(1,0.;isparas=true),QMeasure(1)]),QubitsTerm(1=>Z),StateVector(1))
     @test !supports_gradient(ParameterShift(),measured)
     @test !supports_gradient(FiniteDifference(),measured)
+end
+
+@testset "Representable finite-difference spacing" begin
+    method = FiniteDifference(step=1e-16)
+    @test value_and_gradient(method, only, [1.0]) == (1.0, [1.0])
+    result = estimate_gradient(FiniteDifference(step=1e-200), only, [0.0])
+    @test result.gradient == [1.0]
+    @test result.sampling_covariance == zeros(1, 1)
+    @test result.evaluations == 3
+    @test_throws ArgumentError value_and_gradient(method, only, [100.0])
+
+    values = zeros(3)
+    function mutating_objective(x)
+        value = sum(x)
+        x .= 99.0
+        return value
+    end
+    @test value_and_gradient(FiniteDifference(), mutating_objective, values) == (0.0, ones(3))
+    @test values == zeros(3)
+
+    many_values = zeros(512)
+    @test value_and_gradient(FiniteDifference(), sum, many_values) == (0.0, ones(512))
+    @test (@allocated value_and_gradient(FiniteDifference(), sum, many_values)) < 2^20
 end
 
 @testset "Finite shot gradients, budgets and covariance" begin

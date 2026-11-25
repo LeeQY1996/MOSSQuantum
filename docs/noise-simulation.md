@@ -123,6 +123,9 @@ energy = estimate(QubitsTerm(1=>Z) + QubitsTerm(2=>Z), circuit, initial;
 `DensityMatrixEvolution()` preserves default execution: channels sum all Kraus
 branches and promote pure states only when needed. Without intermediate
 measurements the evolved state is reused for terminal shots.
+Recorded CPU simulation and shot execution correct norm or trace roundoff when
+validated unitary gates or trace-preserving channels use lower precision than
+an already normalized state. The correction preserves the incoming weight.
 
 `KrausTrajectory()` requires CPU `StateVector` or `BatchStateVector` input and
 unitary circuit gates. Each channel draws branch k with probability

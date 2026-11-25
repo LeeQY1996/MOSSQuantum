@@ -22,7 +22,7 @@
 | `FREDKINGate(c,a,b)` | 受控交换 | 三比特门 |
 | `CONTROLCONTROLGate(c1,c2,t,U)` | 双控制目标矩阵 | 三比特门 |
 | `CCPHASEGate(c1,c2,t,θ,isparas=true)` | 双控制相位；此位置参数形式默认活动 | 三比特参数门 |
-| `QuantumGate(positions,U)` / `gate(positions,U)` | 任意 `2^N×2^N` 局部门矩阵；位置为整数/元组/向量 | 通用门对象 |
+| `QuantumGate(positions,U)` / `gate(positions,U)` | 位置为整数、元组或向量，构造时复制 `2^N×2^N` 局部门矩阵 | 通用门对象 |
 | `AdjointQuantumGate(g)` / `g'` | 共轭转置门包装；保留参数相关信息 | 伴随门 |
 
 命名参数形式 `RyGate(i; θ=θ)` 等还接受符号参数，详见[参数](parameters.md)。门矩阵接口本身不保证每个后端都能执行。

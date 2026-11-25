@@ -10,6 +10,9 @@ using Test, Zygote, ChainRulesCore
     obj = ExpectationObjective(template,observable,state)
     @test Zygote.gradient(v -> differentiable_value(AdjointGradient(),obj,v),x)[1] ≈ expected
     @test Zygote.gradient(v -> real(expectation(observable,bind_parameters(template,v)*state)),x)[1] ≈ expected
+    reordered_loss(v) = real(expectation(observable,
+        bind_parameters(template,v; parameter_order=[φ, θ])*state))
+    @test Zygote.gradient(reordered_loss,reverse(x))[1] ≈ reverse(expected)
     compiled = compile_parameters(template)
     @test Zygote.gradient(v -> real(expectation(observable,
         bind_parameters(compiled.template,v,compiled.parameter_map)*state)),x)[1] ≈ expected

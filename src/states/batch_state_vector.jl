@@ -197,17 +197,8 @@ function fidelity(x::BatchStateVector, y::BatchStateVector)
 end
 
 # Distance functions for batch
-function distance2(x::BatchStateVector, y::BatchStateVector)
-    _check_batch_pair(x, y)
-    dots_xx = dot(x, x)
-    dots_yy = dot(y, y)
-    dots_xy = dot(x, y)
-    return abs.(real.(dots_xx) .+ real.(dots_yy) .- 2 .* real.(dots_xy))
-end
-
-function distance(x::BatchStateVector, y::BatchStateVector)
-    return sqrt.(distance2(x, y))
-end
+distance2(x::BatchStateVector, y::BatchStateVector) = _batch_distances(_squared_norm, x, y)
+distance(x::BatchStateVector, y::BatchStateVector) = _batch_distances(norm, x, y)
 
 # Encoding functions for batch initialization
 

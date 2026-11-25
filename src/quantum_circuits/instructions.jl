@@ -42,6 +42,8 @@ function _check_parameter_values(instruction::AbstractInstruction, values::Abstr
     return expected
 end
 
+_check_reset_storage(::AbstractInstruction, values) = nothing
+
 function _checked_instruction_result(result, operation::Symbol)
     result isa AbstractInstruction ||
         throw(ArgumentError("$operation must return an AbstractInstruction, received $(typeof(result))."))

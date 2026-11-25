@@ -7,10 +7,8 @@ function _cpu_apply!(x::Gate, batch::BatchStateVector)
     dimension = 2^nqubits(x)
     size(mat(x)) == (dimension, dimension) ||
         throw(DimensionMismatch("gate matrix dimensions must match its qubit count"))
-    T = eltype(batch)
-    if (eltype(x) <: Complex) && (T <: Real)
-        batch = convert(BatchStateVector{Complex{T}}, batch)
-    end
+    T = _cpu_execution_eltype(x, eltype(batch))
+    batch = T === eltype(batch) ? batch : convert(BatchStateVector{T}, batch)
     apply_threaded!(x, batch)
     return batch
 end

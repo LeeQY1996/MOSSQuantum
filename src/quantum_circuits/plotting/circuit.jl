@@ -109,19 +109,6 @@ function compute_circuit_stats(circuit::QCircuit)
     return nqubits, depth, gate_counts
 end
 
-# ============================================================================
-# 电路绘制函数
-# ============================================================================
-
-"""
-    plot_circuit_internal(circuit::QCircuit; kwargs...) -> Plots.Plot
-
-内部电路绘制函数，执行实际绘图工作。
-"""
-function plot_circuit_internal(circuit::QCircuit; kwargs...)
-    return plot(circuit; kwargs...)
-end
-
 """
     draw_qubit_names!(plt::Plots.Plot, nqubits::Int; names=[])
 
@@ -140,49 +127,4 @@ function draw_qubit_names!(plt::Plots.Plot, nqubits::Int; names=[])
     for i in 1:nqubits
         draw_text!(plt, 0, i, names[i], color="black", halign=:center, valign=:center)
     end
-end
-
-# ============================================================================
-# 绘图上下文管理
-# ============================================================================
-
-"""
-    CircuitPlotContext
-
-电路绘图上下文，管理绘图状态。
-"""
-mutable struct CircuitPlotContext
-    plt::Plots.Plot
-    nqubits::Int
-    depth::Int
-    current_step::Int
-    qubit_names::Vector{String}
-
-    function CircuitPlotContext(nqubits::Int, depth::Int; qubit_names=[])
-        if isempty(qubit_names)
-            qubit_names = ["q" * subscript(string(i)) for i in 1:nqubits]
-        end
-
-        plt = new_circuit_plot(nqubits, depth; qubit_names=qubit_names)
-        new(plt, nqubits, depth, 0, qubit_names)
-    end
-end
-
-"""
-    increment_step!(ctx::CircuitPlotContext)
-
-递增当前时间步。
-"""
-function increment_step!(ctx::CircuitPlotContext)
-    ctx.current_step += 1
-    return ctx.current_step
-end
-
-"""
-    reset_step!(ctx::CircuitPlotContext, step::Int=0)
-
-重置当前时间步。
-"""
-function reset_step!(ctx::CircuitPlotContext, step::Int=0)
-    ctx.current_step = step
 end

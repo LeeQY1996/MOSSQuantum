@@ -53,8 +53,9 @@ _has_postselection(instruction::AbstractInstruction) = instruction isa QSelect
 _has_postselection(circuit::QCircuit) = any(_has_postselection, circuit)
 _has_postselection(x::Conditional) = _has_postselection(x.then_branch) || _has_postselection(x.else_branch)
 
-function _check_shot_execution(circuit::QCircuit, state::AbstractQuantumState, chosen_backend, qubits; classical=nothing, mode::Symbol=:execute)
-    validate_backend_execution(chosen_backend, circuit, state; mode=mode)
+function _check_shot_execution(circuit::QCircuit, state::AbstractQuantumState, chosen_backend, qubits;
+                               classical=nothing, mode::Symbol=:execute, method=DensityMatrixEvolution())
+    validate_backend_execution(chosen_backend, circuit, state, method; mode)
     _validate_classical_flow(circuit,_initial_classical(classical))
     indices = _readout_qubits(state, qubits)
     validate_positions(circuit, nqubits(state))
@@ -97,9 +98,15 @@ The sampler must not mutate the state. Extensions may return their own sampler
 type and implement `draw_terminal_samples`. The fallback uses probabilities.
 """
 struct _ProbabilityTerminalSampler{T}
-    distribution::T
+    cumulative::T
+    last_positive::Int
     nqubits::Int
 end
+function _ProbabilityTerminalSampler(distribution, nqubits)
+    cumulative, last_positive = _sampling_cdf(distribution)
+    return _ProbabilityTerminalSampler(cumulative, last_positive, nqubits)
+end
+
 function prepare_terminal_sampling(backend::AbstractBackend, state::AbstractQuantumState, qubits)
     return _ProbabilityTerminalSampler(_shot_distribution(state, backend, qubits), length(qubits))
 end
@@ -112,9 +119,11 @@ requested qubit order. Drawing does not change the source state. Backends
 implement this for sampler objects returned by `prepare_terminal_sampling`.
 """
 function draw_terminal_samples(rng::Random.AbstractRNG, sampler::_ProbabilityTerminalSampler, shots::Integer)
-    return _draw_samples!(Matrix{Int}(undef, shots, sampler.nqubits), rng,
-                          sampler.distribution, shots, sampler.nqubits)
+    return _draw_terminal_samples!(Matrix{Int}(undef, shots, sampler.nqubits), rng, sampler)
 end
+
+_draw_terminal_samples!(output, rng, sampler::_ProbabilityTerminalSampler) =
+    _draw_cumulative_samples!(output, rng, sampler.cumulative, sampler.last_positive)
 
 function _checked_terminal_samples(rng, sampler, shots, nqubits)
     draws = draw_terminal_samples(rng, sampler, shots)
@@ -125,8 +134,14 @@ function _checked_terminal_samples(rng, sampler, shots, nqubits)
     return draws
 end
 
-function _shot_samples(rng, state, chosen_backend, shots, indices)
-    sampler = prepare_terminal_sampling(chosen_backend, state, indices)
+# Backends that preserve their validated state invariants may specialize this
+# hook for states evolved by the shot executor after input preflight.
+_prepare_validated_terminal_sampling(backend, state, indices) =
+    prepare_terminal_sampling(backend, state, indices)
+
+function _shot_samples(rng, state, chosen_backend, shots, indices; validated=false)
+    sampler = validated ? _prepare_validated_terminal_sampling(chosen_backend, state, indices) :
+        prepare_terminal_sampling(chosen_backend, state, indices)
     return _checked_terminal_samples(rng, sampler, shots, length(indices))
 end
 
@@ -154,7 +169,7 @@ function _execute_shot!(circuit::QCircuit, state, chosen_backend, rng, records, 
             push!(records, _shot_record(instruction.position, outcome, probability, kind))
             instruction isa QSelect && outcome != instruction.state && return state, false
         else
-            state = apply!(chosen_backend, instruction, state)
+            state = _execution_apply!(chosen_backend, instruction, state)
         end
         state isa AbstractQuantumState ||
             throw(ArgumentError("shot execution must return an AbstractQuantumState"))
@@ -202,7 +217,7 @@ function execute(circuit::QCircuit, initial_state::AbstractQuantumState;
         final_state = simulate(circuit, initial_state; backend=backend, rng=rng).state
         nqubits(final_state) == nqubits(initial_state) ||
             throw(DimensionMismatch("shot execution must preserve the register size"))
-        output = _shot_samples(rng, final_state, backend, count_shots, indices)
+        output = _shot_samples(rng, final_state, backend, count_shots, indices; validated=true)
         fill!(accepted, true)
     else
         row = 0
@@ -212,7 +227,7 @@ function execute(circuit::QCircuit, initial_state::AbstractQuantumState;
             accepted[shot] = kept
             if kept
                 row += 1
-                output[row, :] .= vec(_shot_samples(rng, state, backend, 1, indices))
+                output[row, :] .= vec(_shot_samples(rng, state, backend, 1, indices; validated=true))
             end
         end
         output = output[1:row, :]

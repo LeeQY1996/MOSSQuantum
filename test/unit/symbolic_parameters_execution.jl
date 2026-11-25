@@ -174,6 +174,7 @@ end
     @test supports_gradient(ParameterShift(),objective,[2.])
     @test !supports_gradient(ParameterShift(),objective,[-2.])
     @test last(value_and_gradient(ParameterShift(),objective,[2.])) ≈ [-sin(2.)]
+    @test_throws ArgumentError value_and_gradient(ParameterShift(),objective,[1e17])
     plan = prepare_execution(c,StateVector(1))
     @test bind_execution(plan,[2.]).distribution ≈ [cos(1.)^2,sin(1.)^2]
     shot = ShotExpectationObjective(c,QubitsTerm(1=>Z),StateVector(1);shots=300)

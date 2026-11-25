@@ -68,9 +68,18 @@ function _cpu_cross_expectation(state_c::StateVector, m::QubitsOperator, state::
 	end
 end
 
-_cpu_expectation(m::Gate, state::StateVector) = expectation_value(ordered_positions(m), ordered_mat(m), storage(state))
-_cpu_cross_expectation(state_c::StateVector, m::Gate, state::StateVector) = expectation_value(
-	ordered_positions(m), ordered_mat(m), storage(state), storage(state_c))
+function _cpu_expectation(m::Gate, state::StateVector)
+	matrix = ordered_mat(m)
+	T = promote_type(eltype(matrix), eltype(state))
+	return expectation_value(ordered_positions(m), matrix, storage(convert(StateVector{T}, state)))
+end
+
+function _cpu_cross_expectation(state_c::StateVector, m::Gate, state::StateVector)
+	matrix = ordered_mat(m)
+	T = promote_type(eltype(matrix), eltype(state), eltype(state_c))
+	return expectation_value(ordered_positions(m), matrix,
+		storage(convert(StateVector{T}, state)), storage(convert(StateVector{T}, state_c)))
+end
 
 _cpu_cross_expectation(state_c::StateVector, m::AbstractMatrix, state::StateVector) = dot(storage(state_c), m, storage(state))
 _cpu_expectation(m::AbstractMatrix, state::StateVector) = dot(state, m, state)

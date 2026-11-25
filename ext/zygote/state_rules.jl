@@ -1,7 +1,8 @@
 
 
 
-@adjoint storage(x::Union{StateVector,DensityMatrix,BatchStateVector,BatchDensityMatrix}) = storage(x), z -> (z,)
+@adjoint storage(x::Union{StateVector,DensityMatrix,BatchStateVector,BatchDensityMatrix}) =
+    storage(x), z -> (_state_cotangent(x, z),)
 
 # These operations preserve the numerical state. Keep the incoming cotangent
 # representation rather than exposing the wrapper's data/nqubits fields to AD.
@@ -103,12 +104,13 @@ end
     return y, z -> (_density_to_state_cotangent(x, _to_sv(y, z)),)
 end
 
-# this is stupid, why should I need it
-@adjoint dot(x::StateVector, y::StateVector) = Zygote.pullback(dot, storage(x), storage(y))
-
-# #StateVectorBatch
-# @adjoint dot(x::StateVectorBatch, y::StateVectorBatch) = Zygote.pullback(dot, storage(x), storage(y))
-
+@adjoint dot(x::StateVector, y::StateVector) = begin
+    value, back = Zygote.pullback(dot, storage(x), storage(y))
+    return value, z -> begin
+        dx, dy = back(z)
+        return _state_cotangent(x, dx), _state_cotangent(y, dy)
+    end
+end
 
 @adjoint BatchDensityMatrix(data::AbstractArray{<:Number,3}, n::Int, count::Int; copy::Bool=false, preserve_storage::Bool=false) = BatchDensityMatrix(data, n, count; copy=copy, preserve_storage=preserve_storage), z -> (_array_cotangent(data, z), nothing, nothing)
 @adjoint BatchDensityMatrix(data::AbstractArray{<:Number,3}, n::Int; copy::Bool=false, preserve_storage::Bool=false) = BatchDensityMatrix(data, n; copy=copy, preserve_storage=preserve_storage), z -> (_array_cotangent(data, z), nothing)

@@ -1,6 +1,9 @@
 
 """
-	struct QuantumGate{N, T<:Number} <: Gate{N}
+    QuantumGate(positions, matrix)
+
+Store an independent snapshot of the local gate matrix. `mat` and `ordered_mat`
+return borrowed, read-only matrices. Construct a new gate to change its matrix.
 """
 struct QuantumGate{N, T<:Number} <: Gate{N}
 	pos::NTuple{N, Int}
@@ -8,14 +11,26 @@ struct QuantumGate{N, T<:Number} <: Gate{N}
 	ordered_pos::NTuple{N, Int}
 	ordered_data::Matrix{T}
 
+    function QuantumGate{N,T}(pos::NTuple{N,Int}, matrix::AbstractMatrix) where {N,T<:Number}
+        dimension = 2^N
+        size(matrix) == (dimension, dimension) ||
+            throw(DimensionMismatch("gate matrix dimensions must match its register"))
+        data = Matrix{T}(matrix)
+        _is_pos_ordered(pos) && return new(pos, data, pos, data)
+        ordered_pos, ordered = _get_norm_order(pos, reshape(data, ntuple(_ -> 2, 2N)))
+        return new(pos, data, ordered_pos, Matrix{T}(reshape(ordered, dimension, dimension)))
+    end
+end
+QuantumGate(pos::NTuple{N,Int}, matrix::AbstractMatrix{T}) where {N,T<:Number} = QuantumGate{N,T}(pos, matrix)
 
+function QuantumGate{N,T}(pos, matrix, ordered_pos, ordered_data) where {N,T<:Number}
+    gate = QuantumGate{N,T}(convert(NTuple{N,Int}, pos), matrix)
+    ordered_positions(gate) == ordered_pos && isequal(ordered_mat(gate), ordered_data) ||
+        throw(ArgumentError("gate matrix representations must agree"))
+    return gate
 end
-function QuantumGate(pos::NTuple{N, Int}, mr::AbstractMatrix{T}) where {N, T}
-	m = reshape(mr, ntuple(i->2, 2*N))
-	ordered_pos, ordered_data = _get_norm_order(pos, m)
-	L = 2^N
-	QuantumGate(pos, convert(Matrix{T}, reshape(m, L, L)), ordered_pos, convert(Matrix{T}, reshape(ordered_data, L, L)))
-end
+QuantumGate(pos::NTuple{N,Int}, matrix::Matrix{T}, ordered_pos::NTuple{N,Int}, ordered_data::Matrix{T}) where {N,T<:Number} =
+    QuantumGate{N,T}(pos, matrix, ordered_pos, ordered_data)
 
 
 QuantumGate(pos::Vector{Int}, m::AbstractMatrix) = QuantumGate(Tuple(pos), m)

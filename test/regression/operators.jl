@@ -24,6 +24,17 @@ using MOSSQuantum.Utilities
     @test expectation(state, QubitsTerm(1 => "Y"), state) ≈ 1
 end
 
+@testset "Complex gate expectation on real state storage" begin
+    for nq in (4, 5)
+        zero_state = StateVector(Float32, nq)
+        one_state = StateVector(Float64, nq)
+        storage(one_state)[1:2] .= (0, 1)
+        @test expectation(YGate(1), zero_state) == 0
+        @test expectation(one_state, YGate(1), zero_state) == im
+        @test expectation(zero_state, YGate(1), one_state) == -im
+    end
+end
+
 @testset "CPU gate positions are checked before circuit writes" begin
     for gate in (CNOTGate(1, 1), SWAPGate(1, 1), CZGate(1, 1),
                  QuantumGate((1, 1), Matrix{Float64}(I, 4, 4)))
@@ -41,6 +52,23 @@ end
             @test_throws ArgumentError execute(circuit, StateVector(2); shots=0, classical=Dict(:bit=>0))
         end
     end
+end
+
+@testset "QuantumGate owns consistent matrix representations" begin
+    raw = copy(CNOT)
+    gate = QuantumGate((2, 1), raw)
+    ordered = copy(ordered_mat(gate))
+    legacy = QuantumGate((2, 1), raw, (1, 2), ordered)
+    raw .= 0
+    ordered .= 0
+    input = onehot_encoding([0, 1])
+    expected = apply!(CNOTGate(2, 1), copy(input))
+    @test mat(gate) == CNOT
+    @test apply!(gate, copy(input)) == expected
+    @test apply!(legacy, copy(input)) == expected
+    moved = change_positions(gate, Dict(1 => 1, 2 => 2))
+    @test apply!(moved, copy(input)) == expected
+    @test_throws DimensionMismatch QuantumGate(1, reshape([1, 0, 0, 1], 1, 4))
 end
 
 @testset "channel targets and Kraus ordering" begin
@@ -112,6 +140,22 @@ end
     @test matrix(1, a) == a_matrix
 end
 
+@testset "Hermiticity across product factors and supports" begin
+    a = ComplexF64[im 0; 0 0]
+    @test ishermitian(QubitsTerm(1 => a, 2 => a))
+    phase = ComplexF64[0 (1+im); (1+im) 0]
+    @test ishermitian(QubitsTerm(1 => phase, 2 => phase'))
+    h = QubitsTerm(1 => a, 2 => "0") + QubitsTerm(1 => a, 2 => "1") - QubitsTerm(1 => a)
+    @test ishermitian(h)
+    @test !ishermitian(h + QubitsTerm(1 => a))
+    h += QubitsTerm(2 => "Z")
+    @test time_evolution(h, -0.1im, StateVector(2)) ≈ exp(-0.1im) * StateVector(2)
+    pauli_string = QubitsTerm((j => "Z" for j in 1:45)...)
+    @test ishermitian(QubitsOperator(pauli_string))
+    @test ishermitian(im * pauli_string - im * pauli_string)
+    @test !ishermitian(QubitsOperator(im * pauli_string))
+end
+
 @testset "simplification and Trotter preserve isolated local fields" begin
     single = QubitsOperator(QubitsTerm(1 => "Z"; coeff=0.3))
     @test matrix(1, simplify(single)) ≈ matrix(1, single)
@@ -148,6 +192,10 @@ end
     @test fuse_gates(circuit; max_qubits=1) * state ≈ circuit * state
     @test isempty(fuse_gates(QCircuit()))
     @test_throws ArgumentError fuse_gates(circuit; max_qubits=6)
+
+    scalar_trotter = trotter_propagator(QubitsTerm(1 => "X") + 0.25, -0.1im)
+    @test length(fuse_gates(scalar_trotter)) == 1
+    @test fuse_gates(scalar_trotter) * state ≈ scalar_trotter * state
 
     parameter_gate = RyGate(1, 0.2; isparas=true)
     noise = Depolarizing(1; p=0.1)

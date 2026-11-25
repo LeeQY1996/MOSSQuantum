@@ -1,19 +1,18 @@
+_cpu_execution_eltype(operation, ::Type{T}) where T =
+	T <: Real && eltype(operation) <: Complex ? Complex{T} : T
+
 function _cpu_apply!(x::Gate, state::StateVector)
 	@assert _check_pos_range(x, nqubits(state))
-	T = eltype(state)
-	if (eltype(x) <: Complex) && (T <: Real)
-		state = convert(StateVector{Complex{T}}, state)
-	end
+	T = _cpu_execution_eltype(x, eltype(state))
+	state = T === eltype(state) ? state : convert(StateVector{T}, state)
 	apply_threaded!(x, storage(state))
 	return state
 end
 
 function _cpu_apply!(x::Gate, state::DensityMatrix)
 	@assert _check_pos_range(x, nqubits(state))
-	T = eltype(state)
-	if (eltype(x) <: Complex) && (T <: Real)
-		state = convert(DensityMatrix{Complex{T}}, state)
-	end
+	T = _cpu_execution_eltype(x, eltype(state))
+	state = T === eltype(state) ? state : convert(DensityMatrix{T}, state)
 	_dm_apply_threaded!(x, state.data, nqubits(state))
 	return state
 end

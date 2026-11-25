@@ -173,6 +173,22 @@ end
         @test active_parameters(legacy) == [0.3, 0.4]
     end
 
+    @testset "Storage overflow is rejected before mutating active slots" begin
+        gate = FSIMGate(1, 2, [0.1, 0.2, 0, 0, 0]; isparas=[true, true, false, false, false])
+        @test_throws ArgumentError reset_parameters!(gate, BigFloat[0.3, big"1e500"])
+        @test active_parameters(gate) == [0.1, 0.2]
+
+        first = RxGate(1, 0.1; isparas=true)
+        conditional = Conditional(:bit, RyGate(1, 0.2; isparas=true);
+            otherwise=RyGate(1, 0.3; isparas=true)')
+        circuit = QCircuit([first, QCircuit([conditional])])
+        @test_throws ArgumentError reset_parameters!(circuit, BigFloat[0.4, 0.5, big"1e500"])
+        @test active_parameters(circuit) == [0.1, 0.2, 0.3]
+        @test active_parameters(first) == [0.1]
+        @test_throws ArgumentError reset_parameters!(conditional, BigFloat[0.5, big"1e500"])
+        @test active_parameters(conditional) == [0.2, 0.3]
+    end
+
     @testset "Clear unsupported and invalid-extension errors" begin
         derivative_error = try
             differentiate(F.MissingGateWriter())

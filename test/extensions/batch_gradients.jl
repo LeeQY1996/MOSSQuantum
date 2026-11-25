@@ -37,7 +37,7 @@ end
             for column in 1:batch_size(initial))
         @test Zygote.gradient(loss, template)[1] ≈ expected
         mutation_loss(circuit) = real(sum(weights .* expectation(observable, apply!(circuit, copy(initial)))))
-        @test Zygote.gradient(mutation_loss, template)[1] ≈ expected
+        @test_throws ArgumentError Zygote.gradient(mutation_loss, template)
         @test batch_size(initial) == 3
         original = copy(initial)
         parameter_map = ParameterMap([1, 2, 1])

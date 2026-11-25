@@ -193,11 +193,8 @@ function fidelity(x::BatchDensityMatrix, y::BatchStateVector)
 end
 fidelity(x::BatchStateVector, y::BatchDensityMatrix) = fidelity(y, x)
 
-function distance2(x::BatchDensityMatrix, y::BatchDensityMatrix)
-    _check_batch_pair(x, y)
-    return abs.(real.(dot(x, x)) .+ real.(dot(y, y)) .- 2 .* real.(dot(x, y)))
-end
-distance(x::BatchDensityMatrix, y::BatchDensityMatrix) = sqrt.(distance2(x, y))
+distance2(x::BatchDensityMatrix, y::BatchDensityMatrix) = _batch_distances(_squared_norm, x, y)
+distance(x::BatchDensityMatrix, y::BatchDensityMatrix) = _batch_distances(norm, x, y)
 
 function reset!(x::BatchDensityMatrix)
     _require_cpu_storage(x, reset!)

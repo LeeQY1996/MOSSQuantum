@@ -101,13 +101,20 @@ function _estimation_cost(plan,shots,allocation)
     return k==0 ? 0 : n
 end
 function _estimate_groups(bound,allocations,rng,parallel,chunk_size)
+    chunk_size = Int(chunk_size)
     groups = GroupEstimate[]
     for (g,e,n) in zip(bound.plan.measurement.groups,bound.executions,allocations)
         if e.plan.deterministic
             # Direct sufficient statistics avoid histogram string allocations.
-            draws = _draw_samples!(Matrix{Int}(undef,n,length(e.plan.expanded)),rng,e.distribution,n,length(e.plan.expanded))
-            _readout_samples!(draws,e.plan.expanded,e.plan.readout,rng)
-            push!(groups,_group_estimate(g,view(draws,:,1:length(g.qubits))))
+            sampler = _ProbabilityTerminalSampler(e.distribution, length(e.plan.expanded))
+            scratch = Matrix{Int}(undef, min(n, chunk_size), sampler.nqubits)
+            chunks = (begin
+                draws = view(scratch, 1:min(chunk_size, n - firstshot + 1), :)
+                _draw_terminal_samples!(draws, rng, sampler)
+                _readout_samples!(draws, e.plan.expanded, e.plan.readout, rng)
+                view(draws, :, 1:length(g.qubits))
+            end for firstshot in 1:chunk_size:n)
+            push!(groups, _group_estimate_chunks(g, chunks))
         else
             push!(groups,_group_estimate(g,execute(e;shots=n,result=:counts,rng,parallel,chunk_size).counts))
         end

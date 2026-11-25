@@ -45,7 +45,7 @@ At gate level, `activate_parameter!(g, j)` selects parameter index `j`. At circu
 
 Binding copies every instruction occurrence independently through the public `copy_instruction` hook. If the source contains the same gate object twice, the result has two independent active slots; their supplied values may differ. Nested circuits and adjoint gate wrappers use the same rule, including parameterless instructions. The source and input parameter vector remain independent from the result. Immutable values may compare `===` when their contents are equal; independence concerns mutable storage, rather than distinct object identity. Without a map, binding treats every active slot as an independent input value.
 
-Mutating reset retains its existing shared-object behavior. If a mutable gate occurs twice, `reset_parameters!(circuit, [0.2, 0.3])` visits it twice and both occurrences end with the last supplied value, `0.3`. `copy(circuit)` keeps that sharing. Use `bind_parameters` when the occurrences need independent parameter slots.
+Mutating reset retains its existing shared-object behavior. If a mutable gate occurs twice, `reset_parameters!(circuit, [0.2, 0.3])` visits it twice and both occurrences end with the last supplied value, `0.3`. `copy(circuit)` keeps that sharing. Use `bind_parameters` when the occurrences need independent parameter slots. The built-in gate parameter storage is checked for conversion overflow across the entire circuit before any parameter is written, including in conditional branches.
 
 ### Explicit shared parameter maps
 
@@ -112,7 +112,7 @@ state = apply!(circuit, state)
 state = apply!(backend(state), instruction, state)
 ```
 
-A gate can promote real storage to complex storage. A channel applied to a `StateVector` returns a `DensityMatrix`; a channel applied to `BatchStateVector` returns `BatchDensityMatrix`. The returned state can therefore differ in identity and type. `circuit * state` copies the initial state before execution and is useful when evaluating a deterministic loss repeatedly.
+A gate can promote real storage to complex storage. A channel applied to a `StateVector` returns a `DensityMatrix`; a channel applied to `BatchStateVector` returns `BatchDensityMatrix`. The returned state can therefore differ in identity and type. `circuit * state` copies the initial state before execution. Use this form when differentiating circuits with Zygote, which rejects circuit `apply!` calls because state aliases may be used later in the loss.
 
 Density-batch gate and channel execution preserves an existing floating component
 type, even when operation coefficients use wider precision. Complex operations

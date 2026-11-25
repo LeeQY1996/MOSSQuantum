@@ -43,12 +43,12 @@ function _fusion_matrix(g::Gate, support::Vector{Int})
     data = ordered_mat(g)
     pos == Tuple(support) && return data
     bits = [searchsortedfirst(support, p) - 1 for p in pos]
-    mask = sum(1 << bit for bit in bits)
+    mask = sum((1 << bit for bit in bits); init=0)
     dim = 1 << length(support)
     local_dim = 1 << length(bits)
     result = zeros(eltype(data), dim, dim)
     for column in 0:(dim - 1)
-        local_column = sum(((column >> bit) & 1) << (j - 1) for (j, bit) in enumerate(bits))
+        local_column = sum((((column >> bit) & 1) << (j - 1) for (j, bit) in enumerate(bits)); init=0)
         remainder = column & ~mask
         for local_row in 0:(local_dim - 1)
             row = remainder

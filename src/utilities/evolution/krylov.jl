@@ -4,7 +4,11 @@ using KrylovKit: eigsolve, exponentiate
 function ground_state(h::QubitsOperator; kwargs...)
 	ishermitian(h) || throw(ArgumentError("input operator is not hermitian."))
 	n = QuantumCircuits.get_largest_pos(h)
-	T = eltype(h)
+	T = float(eltype(h))
+	if n == 0
+		state = StateVector(T, n)
+		return real(expectation(h, state)), state
+	end
 	init_state = rand_state(T, n)
 
 	eigvalues, eigvectors, info = eigsolve(x -> storage(h(StateVector(x, n))), storage(init_state), 1, :SR; ishermitian=true, kwargs...)

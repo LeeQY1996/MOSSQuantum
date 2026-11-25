@@ -263,9 +263,20 @@ function deactivate_parameters!(x::QCircuit)
 	return x
 end
 
+function _check_reset_storage(x::QCircuit, values)
+	pos = 0
+	for op in x
+		n = nparameters(op)
+		_check_reset_storage(op, view(values, pos+1:pos+n))
+		pos += n
+	end
+	return nothing
+end
+
 function reset_parameters!(x::QCircuit, p::AbstractVector{<:Real})
 	_require_numeric_parameter_mutation(x)
 	_check_parameter_values(x, p)
+	_check_reset_storage(x, p)
 	pos = 0
 	for j in eachindex(x.operations)
 		n = nparameters(x[j])

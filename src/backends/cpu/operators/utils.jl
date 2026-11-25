@@ -32,18 +32,60 @@ function _scalar_type(x::QuantumCircuits.QOP_DATA_VALUE_TYPE)
 end
 
 
-function LinearAlgebra.ishermitian(x::QubitsTerm)
-	x = simplify(x)
-	(imag(coeff(x)) ≈ 0.) || return false
-	for item in oplist(x)
-		ishermitian(item) || return false
-	end
-	return true
+function _term_hermiticity(matrices, coefficient)
+    iszero(coefficient) && return true
+    all(ishermitian, matrices) || return nothing
+    return isreal(coefficient) || any(iszero, matrices)
 end
+
+# Exact Pauli coefficients preserve cancellations without rounding or dense matrices.
+_hermitian_number(x::Union{AbstractFloat,Integer,Rational}) = Rational{BigInt}(x)
+_hermitian_number(x::Complex) = complex(_hermitian_number(real(x)), _hermitian_number(imag(x)))
+_hermitian_number(x::Number) = x
+
+function _hermitian_pauli_factors(matrix)
+    a, b, c, d = _hermitian_number(matrix[1, 1]), _hermitian_number(matrix[1, 2]),
+                 _hermitian_number(matrix[2, 1]), _hermitian_number(matrix[2, 2])
+    return ((a + d) / 2, (b + c) / 2, -im * (c - b) / 2, (a - d) / 2)
+end
+
+function _add_imaginary_paulis!(imaginary, word, sites, factors, index, coefficient)
+    if index > length(sites)
+        value = imag(coefficient)
+        iszero(value) && return
+        key = Tuple(word)
+        imaginary[key] = get(imaginary, key, zero(value)) + value
+        return
+    end
+    for (axis, factor) in enumerate(factors[index])
+        iszero(factor) && continue
+        axis == 1 || push!(word, (sites[index], axis))
+        _add_imaginary_paulis!(imaginary, word, sites, factors, index + 1, coefficient * factor)
+        axis == 1 || pop!(word)
+    end
+end
+
+function _accumulate_imaginary_paulis!(imaginary, sites, matrices, coefficient)
+    any(iszero, matrices) && return true
+    isfinite(coefficient) && all(matrix -> all(isfinite, matrix), matrices) || return false
+    factors = map(_hermitian_pauli_factors, matrices)
+    _add_imaginary_paulis!(imaginary, Tuple{Int,Int}[], sites, factors, 1, _hermitian_number(coefficient))
+    return true
+end
+
+function LinearAlgebra.ishermitian(x::QubitsTerm)
+    result = _term_hermiticity(oplist(x), coeff(x))
+    isnothing(result) || return result
+    imaginary = Dict{Tuple,Real}()
+    return _accumulate_imaginary_paulis!(imaginary, positions(x), oplist(x), coeff(x)) &&
+        all(iszero, values(imaginary))
+end
+
 function LinearAlgebra.ishermitian(x::QubitsOperator)
-	for (k, v) in simplify(x).data
-		m = _get_mat(length(k), v)
-		ishermitian(m) || return false
-	end
-	return true
+    imaginary = Dict{Tuple,Real}()
+    for (sites, terms) in x.data, (matrices, coefficient) in terms
+        _term_hermiticity(matrices, coefficient) === true && continue
+        _accumulate_imaginary_paulis!(imaginary, sites, matrices, coefficient) || return false
+    end
+    return all(iszero, values(imaginary))
 end

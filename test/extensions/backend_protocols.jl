@@ -13,10 +13,18 @@ MOSSQuantum.supports(::MOSSQuantumDemoBackend.DemoBackend, ::BadReturn, ::MOSSQu
 MOSSQuantum.apply!(::MOSSQuantumDemoBackend.DemoBackend, ::BadReturn, ::MOSSQuantumDemoBackend.DemoState) = nothing
 
 struct PreflightBackend <: MOSSQuantum.AbstractBackend end
+struct MethodPreflightBackend <: MOSSQuantum.AbstractBackend end
 const seen = Ref{Any}(nothing)
 function MOSSQuantum.validate_backend_execution(::PreflightBackend, circuit::MOSSQuantum.QCircuit,
                                                 state::MOSSQuantum.AbstractQuantumState; mode::Symbol=:apply)
     seen[] = (mode, circuit)
+    throw(ArgumentError("preflight rejected circuit"))
+end
+MOSSQuantum.supports(::MethodPreflightBackend, ::MOSSQuantum.KrausTrajectory,
+                     ::MOSSQuantum.AbstractQuantumState; action::Symbol=:apply) = action === :apply
+function MOSSQuantum.validate_backend_execution(::MethodPreflightBackend, circuit::MOSSQuantum.QCircuit,
+                                                state::MOSSQuantum.AbstractQuantumState, method; mode::Symbol=:apply)
+    seen[] = (mode, circuit, method)
     throw(ArgumentError("preflight rejected circuit"))
 end
 
@@ -84,6 +92,14 @@ end
         @test_throws ArgumentError run()
         @test BackendContractFailures.seen[] == (mode, circuit)
         @test storage(state) == before
+    end
+    b = BackendContractFailures.MethodPreflightBackend()
+    empty_circuit = QCircuit()
+    method = KrausTrajectory()
+    for (mode, run) in ((:simulate, () -> simulate(empty_circuit, state; backend=b, method)),
+                        (:execute, () -> execute(empty_circuit, state; backend=b, method, shots=1)))
+        @test_throws ArgumentError run()
+        @test BackendContractFailures.seen[] == (mode, empty_circuit, method)
     end
 end
 

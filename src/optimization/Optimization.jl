@@ -40,9 +40,8 @@ function minimize(objective::ShotExpectationObjective,initial::AbstractVector{<:
     !(iterations isa Bool) && 0 <= iterations <= typemax(Int) || throw(ArgumentError("iterations must be a nonnegative Int"))
     isfinite(learning_rate) && learning_rate>0 && isfinite(Float64(learning_rate)) && Float64(learning_rate)>0 || throw(ArgumentError("learning_rate must be positive and finite"))
     all(x -> isfinite(x) && x>=0,(decay,perturbation_decay)) || throw(ArgumentError("decay exponents must be finite and nonnegative"))
-    supports_gradient(method,objective) || throw(UnsupportedGradient(method,objective))
-    x = Float64[initial...]
-    length(x)==nparameters(objective.parameter_map) && all(isfinite,x) || throw(ArgumentError("invalid initial parameters"))
+    x = MOSSQuantum._gradient_input(objective,initial)
+    supports_gradient(method,objective,x) || throw(UnsupportedGradient(method,objective))
     total_budget = isnothing(max_shots) ? nothing : ShotBudget(max_shots)
     final_cost = required_shots(objective)
     !isnothing(total_budget) && remaining_shots(total_budget)<final_cost &&

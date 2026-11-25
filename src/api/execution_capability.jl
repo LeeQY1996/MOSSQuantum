@@ -51,10 +51,23 @@ separately. Unknown backends must remain unknown, including for empty circuits.
 execution_capability_backend(::AbstractBackend, ::AbstractQuantumState; mode, method) =
     CapabilityStep(:unknown; reason="backend has not declared execution-mode support")
 
+_cpu_array_state_type(::Type{<:StateVector}, ::Type{T}) where T = StateVector{T,Vector{T}}
+_cpu_array_state_type(::Type{<:DensityMatrix}, ::Type{T}) where T = DensityMatrix{T,Vector{T}}
+_cpu_array_state_type(::Type{<:BatchStateVector}, ::Type{T}) where T = BatchStateVector{T,Matrix{T}}
+_cpu_array_state_type(::Type{<:BatchDensityMatrix}, ::Type{T}) where T = BatchDensityMatrix{T,Array{T,3}}
+
 function execution_capability_backend(::CPUBackend, state::AbstractQuantumState; mode, method)
     state isa _DenseCPUState && _cpu_storage_supported(state.data) ||
         return CapabilityStep(:unsupported; reason="CPU backend requires supported dense CPU storage")
-    return CapabilityStep(:supported,(typeof(state),))
+    S = typeof(state)
+    if mode !== :apply
+        T = eltype(state)
+        if method isa KrausTrajectory && (state isa StateVector || state isa BatchStateVector && batch_size(state) > 0)
+            T = _trajectory_element_type(T)
+        end
+        S = _cpu_array_state_type(S, T)
+    end
+    return CapabilityStep(:supported, (S,))
 end
 
 function execution_capability_step(::CPUBackend, op, ::Type{S}; mode, method) where {S<:AbstractQuantumState}
@@ -65,7 +78,13 @@ function execution_capability_step(::CPUBackend, op, ::Type{S}; mode, method) wh
     if method isa KrausTrajectory && op isa QuantumMap
         return CapabilityStep(:supported, (S,))
     end
-    return CapabilityStep(:supported, (_cpu_result_state(check, S),))
+    result = _cpu_result_state(check, S)
+    if check isa Union{Gate,QuantumMap} && result <: _DenseCPUState && isconcretetype(result)
+        T = eltype(result)
+        R = result <: BatchDensityMatrix ? _batch_density_execution_type(check, T) : _cpu_execution_eltype(check, T)
+        result = R === T ? result : _cpu_array_state_type(result, R)
+    end
+    return CapabilityStep(:supported, (result,))
 end
 
 """Static assessment of a complete execution configuration."""
@@ -239,7 +258,7 @@ function execution_capability(b::AbstractBackend, circuit::QCircuit, state::Abst
             _readout_register(errors,indices,nqubits(state))
         end
         checked_circuit = stochastic && !(method isa KrausTrajectory) ? _stochastic_validation_circuit(circuit) : circuit
-        validate_backend_execution(b,checked_circuit,state;mode=mode)
+        validate_backend_execution(b,checked_circuit,state,method;mode)
     catch e
         if e isa Union{ArgumentError,DimensionMismatch,BoundsError,DomainError,UnsupportedOperation}
             _capability_issue!(issues,:unsupported,(),sprint(showerror,e))

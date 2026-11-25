@@ -8,10 +8,8 @@
 function _cpu_apply!(x::QuantumMap, state::DensityMatrix)
 	validate_positions(x, nqubits(state))
     QuantumCircuits._validate_channel_data(x)
-	T = eltype(state)
-	if (eltype(x) <: Complex) && (T <: Real)
-		state = convert(DensityMatrix{Complex{T}}, state)
-	end
+	T = _cpu_execution_eltype(x, eltype(state))
+	state = T === eltype(state) ? state : convert(DensityMatrix{T}, state)
 	_qmap_apply_threaded!(x, state.data, nqubits(state))
 	return state
 end
@@ -27,10 +25,8 @@ function apply_dagger!(x::QuantumMap, state::DensityMatrix)
     _require_cpu_storage(state, x)
 	validate_positions(x, nqubits(state))
     QuantumCircuits._validate_channel_data(x)
-	T = eltype(state)
-	if (eltype(x) <: Complex) && (T <: Real)
-		state = convert(DensityMatrix{Complex{T}}, state)
-	end
+	T = _cpu_execution_eltype(x, eltype(state))
+	state = T === eltype(state) ? state : convert(DensityMatrix{T}, state)
 	_qmap_apply_dagger_threaded!(x, state.data, nqubits(state))
 	return state
 end
@@ -44,10 +40,8 @@ function apply_inverse!(x::QuantumMap, state::DensityMatrix)
     _require_cpu_storage(state, x)
 	validate_positions(x, nqubits(state))
     QuantumCircuits._validate_channel_data(x)
-	T = eltype(state)
-	if (eltype(x) <: Complex) && (T <: Real)
-		state = convert(DensityMatrix{Complex{T}}, state)
-	end
+	T = _cpu_execution_eltype(x, eltype(state))
+	state = T === eltype(state) ? state : convert(DensityMatrix{T}, state)
 	_qmap_apply_inverse_threaded!(x, state.data, nqubits(state))
 	return state
 end

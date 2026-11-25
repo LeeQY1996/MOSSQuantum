@@ -50,6 +50,48 @@ function measure!(b::CPUBackend, state::Union{StateVector,DensityMatrix,BatchSta
     return _cpu_apply!(QMeasure(position; auto_reset=auto_reset), state; rng=rng)
 end
 
+_execution_apply!(backend, instruction, state) = apply!(backend, instruction, state)
+
+_execution_preserves_weight(channel::QuantumMap, tolerance) = is_tp(channel; atol=tolerance)
+function _execution_preserves_weight(gate::Gate, tolerance)
+    matrix = mat(gate)
+    return all(isfinite, matrix) &&
+        isapprox(matrix' * matrix, I; atol=tolerance, rtol=0)
+end
+
+_execution_members(state::Union{StateVector,DensityMatrix}) = (storage(state),)
+_execution_members(state::BatchStateVector) = eachcol(storage(state))
+_execution_members(state::BatchDensityMatrix) = eachslice(storage(state); dims=3)
+_execution_weight(data::AbstractVector) = sum(abs2, data)
+_execution_weight(data::AbstractMatrix) = tr(data)
+_execution_scale!(data::AbstractVector, ratio) = (data .*= sqrt(ratio))
+_execution_scale!(data::AbstractMatrix, ratio) = (data .*= ratio)
+
+function _execution_weight_ratio(target, actual, state_tolerance, operation_tolerance)
+    if isapprox(target, 1; atol=state_tolerance, rtol=0) && real(actual) > 0 &&
+       isapprox(actual, target; atol=operation_tolerance + state_tolerance, rtol=0)
+        return real(target) / real(actual)
+    end
+    return one(real(actual))
+end
+
+function _execution_apply!(backend::CPUBackend, instruction::Union{Gate,QuantumMap}, state::_DenseCPUState)
+    operation_tolerance = QuantumCircuits._channel_tolerance(eltype(instruction), nothing)
+    state_tolerance = _probability_tolerance(eltype(state))
+    if operation_tolerance <= state_tolerance || !_execution_preserves_weight(instruction, operation_tolerance)
+        return apply!(backend, instruction, state)
+    end
+    # A wider storage type cannot recover normalization lost in the coefficients.
+    weights = map(_execution_weight, _execution_members(state))
+    result = apply!(backend, instruction, state)
+    for (target, data) in zip(weights, _execution_members(result))
+        isapprox(target, 1; atol=state_tolerance, rtol=0) || continue
+        ratio = _execution_weight_ratio(target, _execution_weight(data), state_tolerance, operation_tolerance)
+        isone(ratio) || _execution_scale!(data, ratio)
+    end
+    return result
+end
+
 function _check_simulation_batch_state(state, count::Int, instruction)
     state isa Union{BatchStateVector,BatchDensityMatrix} ||
         throw(ArgumentError("batch apply! for $(typeof(instruction)) must return a BatchStateVector or BatchDensityMatrix"))
@@ -135,7 +177,7 @@ function _simulate!(circuit::QCircuit, state::Union{BatchStateVector,BatchDensit
                                                         _batch_record_probability(probabilities[column]), :postselection))
             end
         else
-            state = apply!(chosen_backend, instruction, state)
+            state = _execution_apply!(chosen_backend, instruction, state)
         end
         _check_simulation_batch_state(state, count, instruction)
     end
@@ -155,7 +197,7 @@ function _simulate!(circuit::QCircuit, state, chosen_backend, rng, records)
             probability = apply!(chosen_backend, instruction, state)
             push!(records, MeasurementRecord(instruction.position, instruction.state, probability, :postselection))
         else
-            state = apply!(chosen_backend, instruction, state)
+            state = _execution_apply!(chosen_backend, instruction, state)
             state isa AbstractQuantumState ||
                 throw(ArgumentError("apply! for $(typeof(instruction)) must return an AbstractQuantumState"))
         end
@@ -187,7 +229,7 @@ function simulate(circuit::QCircuit, state; backend=MOSSQuantum.backend(state), 
     QuantumCircuits._require_bound_parameters(circuit)
     checked = method isa AbstractNoiseMethod && _stochastic_noise_method(method) && !(method isa KrausTrajectory) ?
         _stochastic_validation_circuit(circuit) : circuit
-    validate_backend_execution(backend, checked, state; mode=:simulate)
+    validate_backend_execution(backend, checked, state, method; mode=:simulate)
     if _has_classical(circuit) || !isnothing(classical) || !isnothing(noise_model) || readout isa ReadoutError || !isempty(readout) || !(method isa DensityMatrixEvolution)
         return _simulate_noisy(circuit,state;backend,rng,noise_model,readout,method,classical)
     end
@@ -204,12 +246,17 @@ function simulate(circuit::QCircuit, state::Union{BatchStateVector,BatchDensityM
                   rng::Random.AbstractRNG=Random.default_rng(), noise_model=nothing,
                   readout=ReadoutError[], method=DensityMatrixEvolution(), classical=nothing)
     QuantumCircuits._require_bound_parameters(circuit)
-    validate_backend_execution(backend, circuit, state; mode=:simulate)
+    validate_backend_execution(backend, circuit, state, method; mode=:simulate)
     if _has_classical(circuit) || !isnothing(classical) || !isnothing(noise_model) || readout isa ReadoutError || !isempty(readout) || !(method isa DensityMatrixEvolution)
         circuit,errors = _noise_configuration(circuit,noise_model,readout)
         _check_noise_execution(circuit,state,backend,method,Int[],errors;classical=classical,mode=:simulate)
         (method isa KrausTrajectory || _has_classical(circuit) || !isnothing(classical)) &&
             _has_postselection(circuit) && throw(ArgumentError("use execute for trajectory/classical post-selection"))
+        if method isa DensityMatrixEvolution && _has_postselection(circuit)
+            prepared = simulate(circuit, state; backend, rng)
+            records = [_reported_measurements(member, errors, rng) for member in prepared.measurements]
+            return BatchSimulationResult(prepared.state, records, prepared.classical)
+        end
         members = [_simulate_noisy(circuit,_shot_member(state,b);backend,rng,noise_model=nothing,readout=errors,method,classical)
                    for b in 1:batch_size(state)]
         if isempty(members)

@@ -148,7 +148,7 @@ function _execution_values(plan,values)
 end
 function _prepared_evolve(ops,state)
     for op in ops
-        state = apply!(CPUBackend(),op,state)
+        state = _execution_apply!(CPUBackend(),op,state)
     end
     return state
 end

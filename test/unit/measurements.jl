@@ -1,4 +1,4 @@
-
+using Random
 function check_measure_1()
 	state = rand_state(Float64, 3)
 	i, p = measure!(state, 1, auto_reset=true)
@@ -49,6 +49,31 @@ end
 	@test check_select_2()
 	@test check_select_3()
 	@test check_select_4()
+end
+
+struct RareMeasurementRNG <: Random.AbstractRNG end
+Random.rand(::RareMeasurementRNG) = 0.9999999
+
+@testset "Scalar measurement validates and normalizes both outcomes" begin
+    input = Float32[sqrt(1 - 1e-6), sqrt(1e-6)]
+    for state in (StateVector(input; copy=true), DensityMatrix(StateVector(input)))
+        expected = probabilities(state)[2]
+        outcome, probability = measure!(state, 1; auto_reset=false, rng=RareMeasurementRNG())
+        @test outcome == 1
+        @test probability ≈ expected
+        @test probabilities(state) ≈ [0, 1]
+    end
+    state = StateVector(input)
+    collapsed, outcome, probability = measure(state, 1; rng=RareMeasurementRNG())
+    @test outcome == 1 && probability ≈ probabilities(state)[2]
+    @test norm(collapsed) ≈ 1
+    for state in (StateVector(zeros(2)), DensityMatrix(zeros(2, 2)))
+        rng = Xoshiro(2)
+        before = copy(rng)
+        @test_throws ArgumentError measure!(state, 1; rng)
+        @test all(iszero, storage(state))
+        @test rand(rng) == rand(before)
+    end
 end
 
 

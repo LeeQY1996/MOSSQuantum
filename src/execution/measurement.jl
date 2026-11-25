@@ -4,12 +4,12 @@
 function _cpu_apply!(x::QMeasure, qstate::Union{StateVector, DensityMatrix}; rng::Random.AbstractRNG=Random.default_rng())
 	x.keep || error("only keep mode is implemented.")
 	_check_measurement_position(x.position, nqubits(qstate))
-	probability, istate = _local_measure(storage(qstate), x.position, rng)
+	istate, probability, weight = _local_measure(storage(qstate), x.position, rng)
 	op = I₂
 	if x.auto_reset
-		m = kron(op[:, istate], QuantumCircuits.Gates.ZERO)/sqrt(probability)
+		m = kron(op[:, istate], QuantumCircuits.Gates.ZERO)/sqrt(weight)
 	else
-		m = kron(op[:, istate], op[:, istate])/sqrt(probability)
+		m = kron(op[:, istate], op[:, istate])/sqrt(weight)
 	end
 	m = reshape(m, (2, 2))
 	_cpu_apply!(gate(x.position, m), qstate)
@@ -28,8 +28,8 @@ measure!(qstate::Union{StateVector, DensityMatrix}, pos::Int; auto_reset::Bool=t
 
 function _cpu_apply(s::QMeasure, qstater::StateVector; rng::Random.AbstractRNG=Random.default_rng())
 	_check_measurement_position(s.position, nqubits(qstater))
-	probability, istate = _local_measure(storage(qstater), s.position, rng)
-	r = vec(copy(_qubit_slice(qstater, s.position, istate-1))) / sqrt(probability)
+	istate, probability, weight = _local_measure(storage(qstater), s.position, rng)
+	r = vec(copy(_qubit_slice(qstater, s.position, istate-1))) / sqrt(weight)
 	return StateVector(r, nqubits(qstater)-1), istate-1, probability
 end
 
@@ -153,49 +153,20 @@ function _collapse_batch_column!(batch::BatchStateVector, column::Int, position:
     return batch
 end
 
-function compute_probability_zero(v::AbstractVector, key::Int)
-	L = length(v)
-	pos = 2^(key-1)
-	stri = pos * 2
-	r = 0.
-	for i in 0:stri:(L-1)
-		@inbounds for j in 0:(pos-1)
-			l = i + j + 1
-			r += abs2(v[l])
-		end
-	end
-	return r
-end
+_measurement_weight(data::AbstractVector, i, tolerance) = abs2(data[i])
+_measurement_weight(data::AbstractMatrix, i, tolerance) = _density_basis_weight(data[i, i], tolerance)
 
-
-function _local_measure(v::AbstractVector, key::Int, rng::Random.AbstractRNG=Random.default_rng())
-	p0 = compute_probability_zero(v, key)
-	l = [p0, 1-p0]
-	_normalize_probabilities!(l, _probability_tolerance(eltype(v)))
-	i = discrete_sample(rng, l)
-	return l[i], i
-end
-
-# for density matrix
-function compute_probability_zero(v::AbstractMatrix, key::Int)
-	L = size(v, 1)
-	pos = 2^(key-1)
-	stri = pos * 2
-	r = 0.
-	for i in 0:stri:(L-1)
-		@inbounds for j in 0:(pos-1)
-			l = i + j + 1
-			r += real(v[l, l])
-		end
-	end
-	return r
-end
-
-
-function _local_measure(v::AbstractMatrix, key::Int, rng::Random.AbstractRNG=Random.default_rng())
-	p0 = compute_probability_zero(v, key)
-	l = [p0, 1-p0]
-	_normalize_probabilities!(l, _probability_tolerance(eltype(v)))
-	i = discrete_sample(rng, l)
-	return l[i], i
+function _local_measure(data, position::Int, rng::Random.AbstractRNG)
+    tolerance = _probability_tolerance(eltype(data))
+    T = promote_type(Float64, typeof(real(zero(eltype(data)))))
+    weights = zeros(T, 2)
+    bit = 1 << (position - 1)
+    for i in axes(data, 1)
+        outcome = ((i - 1) & bit) == 0 ? 1 : 2
+        weights[outcome] += _measurement_weight(data, i, tolerance)
+    end
+    raw = (weights[1], weights[2])
+    _normalize_probabilities!(weights, tolerance)
+    selected = discrete_sample(rng, weights)
+    return selected, weights[selected], raw[selected]
 end

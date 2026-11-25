@@ -189,6 +189,47 @@ end
     @test isnothing(tiny.weights)
 end
 
+@testset "Mixed-precision physical execution preserves sampling weight" begin
+    initial = StateVector(1)
+    prepare = QuantumGate(1, Float32.(H))
+    damp = AmplitudeDamping(1; γ=0.1f0)
+    rounded_unitary = MixedUnitary(1, AbstractMatrix[Float32.(H), Z], [0.75, 0.25])
+    @test is_tp(rounded_unitary)
+    @test storage(apply!(rounded_unitary, DensityMatrix(initial))) ≈ [.625 .375; .375 .375]
+    c = QCircuit([prepare, damp])
+    @test probabilities(simulate(c, initial).state) ≈ [0.55, 0.45] atol=1e-7
+    @test probabilities(simulate(c, BatchStateVector(initial)).state) ≈ reshape([0.55, 0.45], 2, 1) atol=1e-7
+    @test tr(apply!(damp, StateVector(ComplexF64[0, 1]))) != 1
+
+    for method in (DensityMatrixEvolution(), KrausTrajectory())
+        unitary_circuit = QCircuit([rounded_unitary])
+        @test sum(values(execute(unitary_circuit, initial; method, shots=8, rng=Xoshiro(3)).counts)) == 8
+        @test execute(c, initial; method, shots=8, rng=Xoshiro(1)).shots == 8
+        @test execute(bind_execution(prepare_execution(c, initial; method)); shots=8, rng=Xoshiro(1)).shots == 8
+        measurement = QCircuit([prepare, QMeasure(1)])
+        @test execute(measurement, initial; method, shots=8, rng=Xoshiro(2)).accepted == trues(8)
+        @test_throws ArgumentError execute(c, StateVector(ComplexF64[1.01, 0]); method, shots=1)
+        @test_throws ArgumentError execute(QCircuit([QuantumGate(1, Float32[0.9 0; 0 1])]), initial; method, shots=1)
+    end
+    raw_mixture = QuantumMap(1, [Float32.(H)]; check_tp=true)
+    @test execute(QCircuit([raw_mixture]), initial; method=KrausTrajectory(), shots=8).accepted == trues(8)
+end
+
+@testset "Reported readout preserves forced batch post-selection" begin
+    c = QCircuit([XGate(1), AmplitudeDamping(1; γ=0.75), QSelect(1, 0)])
+    readout = ReadoutError(1; p0_to_1=0, p1_to_0=0)
+    for state in (BatchStateVector(1, 2), BatchDensityMatrix(1, 2), BatchDensityMatrix(1, 0))
+        expected = simulate(c, state; rng=Xoshiro(1))
+        result = simulate(c, state; readout, rng=Xoshiro(1))
+        @test result.state == expected.state
+        @test result.measurements == expected.measurements
+    end
+    flip = ReadoutError(1; p0_to_1=1, p1_to_0=1, scope=:measurement)
+    selected = only(only(simulate(c, BatchDensityMatrix(1, 1); readout=flip).measurements))
+    @test selected.outcome == 0 && selected.reported_outcome == 1
+    @test selected.probability ≈ 0.75
+end
+
 module NoiseBackendBoundaryFixture
 using MOSSQuantum
 struct OtherBackend <: AbstractBackend end

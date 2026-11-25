@@ -11,26 +11,12 @@ function differentiate(x::AdjointQuantumGate)
 end
 
 # one body parametric gates
-function differentiate(x::RxGate)
-	if is_parameters(x)[1]
-		mm = 0.5 .* Rx(parameters(x)[1] + pi)
-		return [QuantumGate(positions(x), mm' * mat(x) )]
-	end
-	return nothing
-end
-function differentiate(x::RyGate)
-	if is_parameters(x)[1]
-		mm = 0.5 .* Ry(parameters(x)[1] + pi)
-		return [QuantumGate(positions(x), mm' * mat(x) )]
-	end
-	return nothing
-end
-function differentiate(x::RzGate)
-	if is_parameters(x)[1]
-		mm = 0.5 .* Rz(parameters(x)[1] + pi)
-		return [QuantumGate(positions(x), mm' * mat(x) )]
-	end
-	return nothing
+_rotation_generator(::Union{RxGate,CRxGate}) = (im/2) .* Gates.X
+_rotation_generator(::Union{RyGate,CRyGate}) = [0.0 0.5; -0.5 0.0]
+_rotation_generator(::Union{RzGate,CRzGate}) = (im/2) .* Gates.Z
+
+function differentiate(x::Union{RxGate,RyGate,RzGate})
+	return is_parameters(x)[1] ? [QuantumGate(positions(x), _rotation_generator(x))] : nothing
 end
 function differentiate(x::PHASEGate)
 	if is_parameters(x)[1]
@@ -42,26 +28,8 @@ end
 phase_mat_diff(phi::Real) = [0 0; 0. im*exp(im*phi)]
 
 # two body parametric gates
-function differentiate(x::CRxGate)
-	if is_parameters(x)[1]
-		mm = rkron(Gates.DOWN, 0.5 .* Rx(parameters(x)[1] + pi))
-		return [QuantumGate(positions(x), mm' * mat(x) )]
-	end
-	return nothing
-end
-function differentiate(x::CRyGate)
-	if is_parameters(x)[1]
-		mm = rkron(Gates.DOWN, 0.5 .* Ry(parameters(x)[1] + pi))
-		return [QuantumGate(positions(x), mm' * mat(x) )]
-	end
-	return nothing
-end
-function differentiate(x::CRzGate)
-	if is_parameters(x)[1]
-		mm = rkron(Gates.DOWN, 0.5 .* Rz(parameters(x)[1] + pi))
-		return [QuantumGate(positions(x), mm' * mat(x) )]
-	end
-	return nothing
+function differentiate(x::Union{CRxGate,CRyGate,CRzGate})
+	return is_parameters(x)[1] ? [QuantumGate(positions(x), rkron(Gates.DOWN, _rotation_generator(x)))] : nothing
 end
 function differentiate(x::CPHASEGate)
 	if is_parameters(x)[1]

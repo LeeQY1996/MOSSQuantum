@@ -40,7 +40,7 @@ end
                 circuit)[1] for b in 1:2)
             @test Zygote.gradient(loss, circuit)[1] ≈ expected
             mutation_loss(circuit) = real(sum(weights .* expectation(observable, apply!(circuit, copy(initial)))))
-            @test Zygote.gradient(mutation_loss, circuit)[1] ≈ expected
+            @test_throws ArgumentError Zygote.gradient(mutation_loss, circuit)
             parameter_map = ParameterMap([1, 1])
             values = [0.21]
             bound_loss(values) = loss(bind_parameters(circuit, values, parameter_map))

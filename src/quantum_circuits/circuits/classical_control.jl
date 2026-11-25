@@ -71,9 +71,16 @@ positions(x::Conditional) = sort!(union(positions(x.then_branch),positions(x.els
 nparameters(x::Conditional) = nparameters(x.then_branch)+nparameters(x.else_branch)
 parameters(x::Conditional) = vcat(parameters(x.then_branch),parameters(x.else_branch))
 active_parameters(x::Conditional) = vcat(active_parameters(x.then_branch),active_parameters(x.else_branch))
+function _check_reset_storage(x::Conditional, values)
+    n = nparameters(x.then_branch)
+    _check_reset_storage(x.then_branch,view(values,1:n))
+    _check_reset_storage(x.else_branch,view(values,n+1:length(values)))
+    return nothing
+end
 function reset_parameters!(x::Conditional, values::AbstractVector{<:Real})
     _require_numeric_parameter_mutation(x)
     _check_parameter_values(x,values)
+    _check_reset_storage(x,values)
     n = nparameters(x.then_branch)
     reset_parameters!(x.then_branch,view(values,1:n))
     reset_parameters!(x.else_branch,view(values,n+1:length(values)))

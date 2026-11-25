@@ -54,9 +54,7 @@ function _cpu_probabilities(state::DensityMatrix; qubits=1:nqubits(state))
     tolerance = _probability_tolerance(eltype(state))
     data = storage(state)
     for i in axes(data, 1)
-        abs(imag(data[i, i])) <= tolerance || throw(ArgumentError("density-matrix diagonal must be real"))
-        real(data[i, i]) >= -tolerance || throw(DomainError(data[i, i], "density-matrix probabilities must be nonnegative"))
-        values[_readout_index(i - 1, indices)] += real(data[i, i])
+        values[_readout_index(i - 1, indices)] += _density_basis_weight(data[i, i], tolerance)
     end
     return _normalize_probabilities!(values, tolerance)
 end
@@ -83,6 +81,13 @@ function _cpu_probabilities(state::BatchDensityMatrix; qubits=1:nqubits(state))
     return values
 end
 
+function _density_basis_weight(value, tolerance)
+    isfinite(value) || throw(ArgumentError("density-matrix diagonal must be finite"))
+    abs(imag(value)) <= tolerance || throw(ArgumentError("density-matrix diagonal must be real"))
+    real(value) >= -tolerance || throw(DomainError(value, "density-matrix probabilities must be nonnegative"))
+    return max(real(value), 0)
+end
+
 # Check the full diagonal before taking a marginal. Invalid entries must not be
 # hidden by cancellation when multiple basis states contribute to one outcome.
 function _batch_density_diagonal_probabilities(state::BatchDensityMatrix; normalized::Bool)
@@ -90,11 +95,7 @@ function _batch_density_diagonal_probabilities(state::BatchDensityMatrix; normal
     values = Matrix{Float64}(undef, size(data, 1), batch_size(state))
     tolerance = _probability_tolerance(eltype(state))
     for b in 1:batch_size(state), i in axes(data, 1)
-        value = data[i, i, b]
-        isfinite(value) || throw(ArgumentError("density-matrix diagonal must be finite"))
-        abs(imag(value)) <= tolerance || throw(ArgumentError("density-matrix diagonal must be real"))
-        real(value) >= -tolerance || throw(DomainError(value, "density-matrix probabilities must be nonnegative"))
-        values[i, b] = max(real(value), 0)
+        values[i, b] = _density_basis_weight(data[i, i, b], tolerance)
     end
     if normalized
         for b in 1:batch_size(state)
@@ -104,19 +105,29 @@ function _batch_density_diagonal_probabilities(state::BatchDensityMatrix; normal
     return values
 end
 
-function _draw_samples!(output, rng, distribution, nshots, nbits)
+function _sampling_cdf(distribution)
     all(p -> isfinite(p) && p >= 0, distribution) || throw(ArgumentError("invalid sampling distribution"))
     cumulative = cumsum(distribution)
+    !isempty(cumulative) && isfinite(last(cumulative)) && last(cumulative) > 0 ||
+        throw(ArgumentError("sampling probabilities must have positive finite sum"))
+    return cumulative, findlast(>(0), distribution)
+end
+
+function _draw_cumulative_samples!(output, rng, cumulative, last_positive)
     total = last(cumulative)
-    isfinite(total) && total > 0 || throw(ArgumentError("sampling probabilities must have positive finite sum"))
-    last_positive = findlast(p -> p > 0, distribution)
-    for shot in 1:nshots
+    for shot in axes(output, 1)
         selected = searchsortedlast(cumulative, rand(rng) * total) + 1
-        basis = (selected > length(distribution) ? last_positive : selected) - 1
-        for bit in 1:nbits
+        basis = (selected > length(cumulative) ? last_positive : selected) - 1
+        for bit in axes(output, 2)
             output[shot, bit] = (basis >> (bit - 1)) & 1
         end
     end
+    return output
+end
+
+function _draw_samples!(output, rng, distribution, nshots, nbits)
+    cumulative, last_positive = _sampling_cdf(distribution)
+    _draw_cumulative_samples!(view(output, 1:nshots, 1:nbits), rng, cumulative, last_positive)
     return output
 end
 

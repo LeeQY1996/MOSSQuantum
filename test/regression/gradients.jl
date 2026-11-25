@@ -67,7 +67,7 @@ end
             loss(c) = real(dot(weight, storage(c * initial)))
             @test gradient(loss, c)[1] ≈ regression_gradient_fd(p -> loss(build(p)), p) atol=1e-8
             inplace_loss(c) = real(dot(weight, storage(apply!(c, copy(initial)))))
-            @test gradient(inplace_loss, c)[1] ≈ regression_gradient_fd(p -> loss(build(p)), p) atol=1e-8
+            @test_throws ArgumentError gradient(inplace_loss, c)
         end
         loss_input(v) = real(dot(weight, storage(c * StateVector(v))))
         @test gradient(loss_input, storage(psi))[1] ≈

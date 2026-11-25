@@ -161,13 +161,29 @@ function _shift_recipes!(recipes,circuit)
                 operation isa Gate || return false
                 recipe = _checked_shift_recipe(operation,i)
                 isnothing(recipe) && return false
-                push!(recipes,recipe)
+                push!(recipes,(recipe, _shift_period_scale(operation)))
             end
         end
     end
     return true
 end
 const _KnownShiftGate = Union{RxGate,RyGate,RzGate,PHASEGate,CPHASEGate,CCPHASEGate,CRxGate,CRyGate,CRzGate}
+_shift_period_scale(::Gate) = 0
+_shift_period_scale(::Union{PHASEGate,CPHASEGate,CCPHASEGate}) = 1
+# Preserve the full rotation matrix, including its sign in a controlled branch.
+_shift_period_scale(::Union{RxGate,RyGate,RzGate,CRxGate,CRyGate,CRzGate}) = 2
+_shift_period_scale(operation::AdjointQuantumGate) = _shift_period_scale(operation.parent)
+
+function _shifted_angle(angle, shift, scale)
+    if scale != 0
+        return scale * rem2pi(angle/scale, RoundNearest) + shift
+    end
+    shifted = angle + shift
+    isfinite(shifted) && isapprox(shifted-angle, shift; rtol=sqrt(eps(Float64)), atol=0) ||
+        throw(ArgumentError("parameter shift cannot be represented at angle $angle"))
+    return shifted
+end
+
 _known_shift_gate(operation::Gate) = operation isa _KnownShiftGate
 _known_shift_gate(operation::AdjointQuantumGate) = _known_shift_gate(operation.parent)
 function _static_shift_support(circuit::QCircuit)
@@ -280,7 +296,10 @@ function _gradient_observation(objective::ShotExpectationObjective,values,rng)
     return (value=sample.value,variance=sample.variance,shots=sample.shots)
 end
 function _gradient_observation(objective,values,rng)
-    value = Float64(_check_objective_value(evaluate(objective,copy(values))))
+    return _exact_gradient_observation(objective,copy(values))
+end
+function _exact_gradient_observation(objective,values)
+    value = Float64(_check_objective_value(evaluate(objective,values)))
     isfinite(value) || throw(ArgumentError("objective must be finite"))
     return (value=value,variance=0.0,shots=0)
 end
@@ -328,10 +347,12 @@ function _estimate_gradient(method::ParameterShift,objective::Union{ExpectationO
     recipes = Any[]
     _shift_recipes!(recipes,bound) || throw(UnsupportedGradient(method,objective))
     flat = expand_parameters(objective.parameter_map,x)
-    # Validate all recipes before any objective sampling or RNG consumption.
-    if objective isa BatchExpectationObjective || _is_symbolic_map(objective.parameter_map)
-        for (slot,recipe) in enumerate(recipes), (_,shift) in recipe
-            shifted = copy(flat); shifted[slot] += shift
+    validate_bound = objective isa BatchExpectationObjective || _is_symbolic_map(objective.parameter_map)
+    # Validate shifts before any objective sampling or RNG consumption.
+    for (slot,(recipe,scale)) in enumerate(recipes), (_,shift) in recipe
+        angle = _shifted_angle(flat[slot],shift,scale)
+        if validate_bound
+            shifted = copy(flat); shifted[slot] = angle
             shifted_bound = _is_symbolic_map(objective.parameter_map) ? _flat_bind(objective.template,shifted) :
                 bind_parameters(objective.template,shifted)
             _validate_sampled_bound(objective,shifted_bound)
@@ -340,10 +361,10 @@ function _estimate_gradient(method::ParameterShift,objective::Union{ExpectationO
     value = _gradient_observation(objective,x,rng)
     gradient = zeros(length(x)); covariance = zeros(length(x),length(x))
     shots,evaluations = value.shots,1
-    for (slot,recipe) in enumerate(recipes)
+    for (slot,(recipe,scale)) in enumerate(recipes)
         row = _parameter_row(objective.parameter_map,slot)
         for (weight,shift) in recipe
-            shifted = copy(flat); shifted[slot] += shift
+            shifted = copy(flat); shifted[slot] = _shifted_angle(flat[slot],shift,scale)
             sample = _gradient_flat_observation(objective,shifted,rng)
             for (target,coefficient) in row
                 gradient[target] += coefficient*weight*sample.value
@@ -356,30 +377,49 @@ function _estimate_gradient(method::ParameterShift,objective::Union{ExpectationO
     end
     return _gradient_result(value,gradient,covariance,copy(covariance),shots,evaluations)
 end
-function _estimate_gradient(method::FiniteDifference,objective,values::AbstractVector{<:Real};rng::Random.AbstractRNG=Random.default_rng())
+function _estimate_gradient(method::FiniteDifference,objective,values::AbstractVector{<:Real};
+                            rng::Random.AbstractRNG=Random.default_rng(),statistics::Bool=true)
     x = _gradient_input(objective,values)
     _require_sampled_gradient_support(method,objective,x)
-    perturbations = Tuple{Vector{Float64},Vector{Float64}}[]
+    work = copy(x)
+    validate_perturbations = objective isa BatchExpectationObjective ||
+        objective isa Union{ExpectationObjective,ShotExpectationObjective} && _is_symbolic_map(objective.parameter_map)
+    # Check every perturbation before evaluating the objective or consuming RNG.
     for i in eachindex(x)
-        plus,minus = copy(x),copy(x)
-        plus[i] += method.step; minus[i] -= method.step
-        plus[i] != minus[i] || throw(ArgumentError("difference step is below parameter resolution"))
-        all(isfinite,plus) && all(isfinite,minus) || throw(ArgumentError("difference step overflows parameter values"))
-        if objective isa BatchExpectationObjective ||
-                objective isa Union{ExpectationObjective,ShotExpectationObjective} && _is_symbolic_map(objective.parameter_map)
-            _validate_sampled_bound(objective,bind_parameters(objective.template,plus,objective.parameter_map))
-            _validate_sampled_bound(objective,bind_parameters(objective.template,minus,objective.parameter_map))
+        upper,lower = x[i] + method.step,x[i] - method.step
+        spacing = upper - lower
+        iszero(spacing) && throw(ArgumentError("difference step is below parameter resolution"))
+        isfinite(spacing) || throw(ArgumentError("difference step overflows the parameter spacing"))
+        if validate_perturbations
+            work[i] = upper
+            _validate_sampled_bound(objective,bind_parameters(objective.template,work,objective.parameter_map))
+            work[i] = lower
+            _validate_sampled_bound(objective,bind_parameters(objective.template,work,objective.parameter_map))
+            work[i] = x[i]
         end
-        push!(perturbations,(plus,minus))
     end
     value = _gradient_observation(objective,x,rng)
-    gradient = zeros(length(x)); covariance = zeros(length(x),length(x))
+    gradient = zeros(length(x))
+    covariance = statistics ? zeros(length(x),length(x)) : nothing
     shots,evaluations = value.shots,1
-    for (i,(plus,minus)) in enumerate(perturbations)
-        a,b = _gradient_observation(objective,plus,rng),_gradient_observation(objective,minus,rng)
-        gradient[i] = (a.value-b.value)/(2method.step)
-        covariance[i,i] = (a.variance+b.variance)/(4method.step^2)
+    for i in eachindex(x)
+        upper,lower = x[i] + method.step,x[i] - method.step
+        spacing = upper - lower
+        work[i] = upper
+        a = objective isa ShotExpectationObjective ? _gradient_observation(objective,work,rng) :
+            _exact_gradient_observation(objective,work)
+        copyto!(work,x)
+        work[i] = lower
+        b = objective isa ShotExpectationObjective ? _gradient_observation(objective,work,rng) :
+            _exact_gradient_observation(objective,work)
+        copyto!(work,x)
+        gradient[i] = (a.value-b.value)/spacing
+        statistics && (covariance[i,i] = (a.variance+b.variance)/spacing/spacing)
         shots = Base.checked_add(shots,Base.checked_add(a.shots,b.shots)); evaluations += 2
+    end
+    if !statistics
+        all(isfinite,gradient) || throw(ArgumentError("gradient statistics overflowed"))
+        return value.value,gradient
     end
     return _gradient_result(value,gradient,covariance,copy(covariance),shots,evaluations)
 end
@@ -407,6 +447,11 @@ function _estimate_gradient(method::SPSAGradient,objective,values::AbstractVecto
     return _gradient_result(value,gradient,sampling,covariance,shots,evaluations)
 end
 function value_and_gradient(method::Union{ParameterShift,FiniteDifference,SPSAGradient},objective,values::AbstractVector{<:Real};rng::Random.AbstractRNG=Random.default_rng(),budget=nothing)
+    if method isa FiniteDifference && !(objective isa ShotExpectationObjective)
+        return _with_shot_budget(budget,required_shots(method,objective,values)) do
+            _estimate_gradient(method,objective,values;rng,statistics=false)
+        end
+    end
     result = estimate_gradient(method,objective,values;rng=rng,budget=budget)
     return result.value,result.gradient
 end
@@ -418,7 +463,7 @@ function required_shots(method::Union{ParameterShift,FiniteDifference,SPSAGradie
         recipes = Any[]
         bound = bind_parameters(objective.template,x,objective.parameter_map)
         _shift_recipes!(recipes,bound) || throw(UnsupportedGradient(method,objective))
-        Base.checked_add(1,sum(length,recipes;init=0))
+        Base.checked_add(1,sum(entry -> length(first(entry)),recipes;init=0))
     elseif method isa FiniteDifference
         Base.checked_add(1,Base.checked_mul(2,length(x)))
     else

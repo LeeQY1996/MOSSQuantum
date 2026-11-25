@@ -9,4 +9,9 @@
     energy, state = ground_state(h; tol=1e-12)
     @test energy ≈ eigmin(Hermitian(Matrix(matrix(3, h)))) atol=1e-9
     @test expectation(h, state) ≈ energy atol=1e-9
+    for (operator, expected) in ((QubitsOperator(2), 2), (QubitsOperator(), 0))
+        energy, state = ground_state(operator)
+        @test energy == expected
+        @test nqubits(state) == 0 && norm(state) == 1
+    end
 end

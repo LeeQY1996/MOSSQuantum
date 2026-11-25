@@ -94,3 +94,24 @@ end
     fp = prepare_estimation(feedback,QubitsTerm(2=>Z),StateVector(2);method=KrausTrajectory())
     @test abs(estimate(fp,[.7];shots=5000,rng=Xoshiro(7)).value-cos(.7))<.06
 end
+
+@testset "Prepared deterministic estimation streams one shot sequence" begin
+    circuit = QCircuit([HGate(1)])
+    observable = QubitsTerm(1 => Z)
+    ideal = bind_execution(prepare_estimation(circuit, observable, StateVector(1)))
+    streamed = estimate(ideal; shots=37, chunk_size=1, rng=Xoshiro(23))
+    all_at_once = estimate(ideal; shots=37, chunk_size=37, rng=Xoshiro(23))
+    @test streamed.value == all_at_once.value
+    @test streamed.variance == all_at_once.variance
+
+    readout = ReadoutError(1; p0_to_1=0.1, p1_to_0=0.4)
+    noisy = bind_execution(prepare_estimation(circuit, observable, StateVector(1); readout))
+    for chunk_size in (1, 8, 37)
+        result = estimate(noisy; shots=37, chunk_size, rng=Xoshiro(23))
+        shot_result = execute(only(noisy.executions); shots=37, chunk_size, rng=Xoshiro(23))
+        group_estimate = MOSSQuantum._group_estimate(only(noisy.plan.measurement.groups), shot_result.samples)
+        @test result.shots == 37
+        @test only(result.groups).value == group_estimate.value
+        @test only(result.groups).sample_variance == group_estimate.sample_variance
+    end
+end

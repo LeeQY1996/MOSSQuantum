@@ -161,3 +161,12 @@ end
     @test isempty(execute(QCircuit(), BatchStateVector(1, 0); shots=2))
     @test_throws ArgumentError execute(QCircuit(), BatchStateVector(1, 0); shots=-1)
 end
+
+@testset "Terminal sampler retains its cumulative distribution" begin
+    cpu = CPUBackend()
+    state = StateVector(13)
+    sampler = prepare_terminal_sampling(cpu, state, 1:13)
+    rng = Xoshiro(17)
+    @test draw_terminal_samples(rng, sampler, 2) == zeros(Int, 2, 13)
+    @test (@allocated draw_terminal_samples(rng, sampler, 2)) < 2^13 * sizeof(Float64)
+end

@@ -209,29 +209,35 @@ function _measurement_rotation(group::MeasurementGroup)
     return circuit
 end
 
-function _group_estimate(group::MeasurementGroup, draws::AbstractMatrix{<:Integer})
-    size(draws, 2) == length(group.qubits) || throw(DimensionMismatch("draw columns must match group qubits"))
-    count = size(draws, 1)
-    count >= 2 || throw(ArgumentError("at least two draws are required to estimate variance"))
+_group_estimate(group::MeasurementGroup, draws::AbstractMatrix{<:Integer}) =
+    _group_estimate_chunks(group, (draws,))
+
+function _group_estimate_chunks(group::MeasurementGroup, chunks)
     indices = Dict(position => index for (index, position) in enumerate(group.qubits))
     supports = [[indices[position] for position in term.positions] for term in group.terms]
+    count = 0
     mean, m2 = 0.0, 0.0
-    for shot in 1:count
-        energy = 0.0
-        for (term, support) in zip(group.terms, supports)
-            sign = 1
-            for column in support
-                bit = draws[shot, column]
-                bit in (0, 1) || throw(ArgumentError("measurement draws must contain only zero and one"))
-                sign *= 1 - 2bit
+    for draws in chunks
+        size(draws, 2) == length(group.qubits) || throw(DimensionMismatch("draw columns must match group qubits"))
+        for shot in axes(draws, 1)
+            energy = 0.0
+            for (term, support) in zip(group.terms, supports)
+                sign = 1
+                for column in support
+                    bit = draws[shot, column]
+                    bit in (0, 1) || throw(ArgumentError("measurement draws must contain only zero and one"))
+                    sign *= 1 - 2bit
+                end
+                energy += term.coefficient * sign
             end
-            energy += term.coefficient * sign
+            isfinite(energy) || throw(ArgumentError("sampled group energy overflowed Float64"))
+            count += 1
+            delta = energy - mean
+            mean += delta / count
+            m2 += delta * (energy - mean)
         end
-        isfinite(energy) || throw(ArgumentError("sampled group energy overflowed Float64"))
-        delta = energy - mean
-        mean += delta / shot
-        m2 += delta * (energy - mean)
     end
+    count >= 2 || throw(ArgumentError("at least two draws are required to estimate variance"))
     variance = max(0.0, m2 / (count - 1))
     isfinite(mean) && isfinite(variance) || throw(ArgumentError("measurement statistics overflowed Float64"))
     return GroupEstimate(group, count, mean, variance)

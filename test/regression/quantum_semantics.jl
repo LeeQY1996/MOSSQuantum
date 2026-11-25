@@ -115,3 +115,50 @@ end
         @test time_evolution(h3, 0.21im, evolved; tol=1e-12) ≈ mixed atol=1e-11
     end
 end
+@testset "Rényi entropy orders and spectrum roundoff" begin
+    for α in (0, 0.5, 1, 2, Inf)
+        @test iszero(renyi_entropy([1, 0]; α))
+        @test iszero(renyi_entropy(DensityMatrix([1.0 0; 0 -eps()]); α))
+        @test renyi_entropy([0.5, 0.5]; α) ≈ 1
+    end
+    @test renyi_entropy([1.0, 1e-15]; α=0) == 1
+    @test renyi_entropy([0.8, 0.2]; α=nextfloat(1.0)) ≈ renyi_entropy([0.8, 0.2])
+    @test renyi_entropy([0.8, 0.2]; α=floatmax(Float64)) ≈ -log2(0.8)
+    @test renyi_entropy([0.8, 0.2]; α=-1) ≈ log2(inv(0.8) + inv(0.2)) / 2
+    @test renyi_entropy([0.8, 0.2]; α=-Inf) ≈ -log2(0.2)
+    @test renyi_entropy([1, 0]; α=-1) == Inf
+    @test_throws ArgumentError renyi_entropy([0.8, 0.2]; α=NaN)
+    @test_throws ArgumentError renyi_entropy([NaN, 0.0])
+    @test_throws ArgumentError renyi_entropy([1.2, -0.2])
+end
+
+@testset "Distance preserves small state differences" begin
+    pure_x, pure_y = StateVector([1.0, 0.0]), StateVector([1.0, 1e-10])
+    mixed_x, mixed_y = DensityMatrix([0.5 0; 0 0.5]), DensityMatrix([0.5 1e-10; 1e-10 0.5])
+    for (x, y, exact) in ((pure_x, pure_y, 1e-10), (mixed_x, mixed_y, sqrt(2) * 1e-10))
+        @test distance(x, y) ≈ exact
+        @test distance2(x, y) ≈ exact^2
+    end
+    @test distance(BatchStateVector(pure_x), BatchStateVector(pure_y)) ≈ [1e-10]
+    @test distance2(BatchStateVector(pure_x), BatchStateVector(pure_y)) ≈ [1e-20]
+    batch_x = BatchDensityMatrix(reshape(storage(mixed_x), 2, 2, 1))
+    batch_y = BatchDensityMatrix(reshape(storage(mixed_y), 2, 2, 1))
+    @test distance(batch_x, batch_y) ≈ [sqrt(2) * 1e-10]
+    @test distance2(batch_x, batch_y) ≈ [2e-20]
+    unsigned_x, unsigned_y = StateVector(UInt8[0, 1]), StateVector(UInt8[1, 0])
+    @test distance(unsigned_x, unsigned_y) ≈ sqrt(2)
+    @test distance2(BatchStateVector(unsigned_x), BatchStateVector(unsigned_y)) == [2]
+    @test distance2(StateVector(Bool[0, 1]), StateVector(Bool[1, 0])) == 2
+end
+
+@testset "Thermal relaxation preserves representable coherence" begin
+    initial = DensityMatrix([0.5 0.5; 0.5 0.5])
+    tiny = nextfloat(0.0)
+    for (T1, T2, duration) in ((Inf, 1.0, 20.0), (1.0, 2.0, 40.0),
+                              (Inf, Inf, floatmax(Float64)), (tiny, tiny, tiny))
+        channel = ThermalRelaxation(1; T1, T2, duration)
+        output = apply!(channel, copy(initial))
+        @test storage(output)[1, 2] ≈ 0.5 * exp(-duration / T2)
+        @test tr(output) ≈ 1
+    end
+end
