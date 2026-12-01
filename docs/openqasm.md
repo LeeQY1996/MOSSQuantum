@@ -24,7 +24,9 @@ write_qasm("bell.qasm", program)
 restored = read_qasm("bell.qasm")
 ```
 
-`simulate(program)` 执行一次并返回最终状态及测量记录。`execute(program; shots=N)` 的经典测量结果可用 `classical_register` 或 `classical_counts` 读取。原生结果的 `result.counts` 统计末态量子位采样。线路含中途测量、复位或不同读出顺序时，两种统计可能不同。经典直方图的字符顺序由传给 `classical_counts` 的键顺序决定。单独声明的 `bit flag;` 使用键 `:flag`，数组元素使用 `Symbol("c[0]")` 等键。程序入口默认将经典位置零。
+`simulate(program)` 执行一次并返回末态、测量记录和经典寄存器。`execute(program; shots=N)` 默认返回 `ShotResult`，可用 `classical_register(result)` 读取逐次执行的经典寄存器，或用 `classical_counts(result, keys)` 按指定键顺序统计经典位。`result.counts` 统计的是末态量子位，因此测量后复位可能让两种统计得到不同结果。仅需末态计数和尝试、接受次数时，可传 `result=:counts`。
+
+单独声明的 `bit flag;` 使用键 `:flag`，数组元素使用 `Symbol("c[0]")` 等键。程序入口默认将经典位置零。
 
 `program.circuit` 是原生 `QCircuit`。`nqubits(program)` 包含未使用的量子位。量子寄存器按声明顺序排列，首个寄存器的第 0 位对应 Julia 的位置 1。可以向 `simulate(program, state)` 或 `execute(program, state; shots=N)` 传入相同位宽的初态，指令支持范围取决于后端。
 

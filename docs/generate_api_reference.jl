@@ -21,10 +21,11 @@ const GROUPS = [
 
 function own_methods(value)
     (value isa Function || value isa Type) || return Method[]
-    return filter(collect(methods(value))) do method
+    local_methods = filter(collect(methods(value))) do method
         file = String(method.file)
         startswith(file, ROOT * "/") || (!isabspath(file) && isfile(joinpath(ROOT, file)))
     end
+    return sort!(local_methods; by=method -> (String(method.file), method.line, string(method.sig)))
 end
 
 function source_link(method)
@@ -36,7 +37,7 @@ end
 mkpath(dirname(OUT))
 open(OUT, "w") do io
     println(io, "# 完整公开 API 参考\n")
-    println(io, "[API 目录](../api.md) · [状态](states.md) · [门与算符](gates.md) · [参数](parameters.md) · [执行](execution.md) · [梯度](differentiation.md) · [实用工具](utilities.md)\n")
+    println(io, "[API 目录](../api.md) · [状态](states.md) · [门与算符](gates.md) · [线路绘图](gates.md#线路绘图) · [OpenQASM 3.0](../openqasm.md) · [参数](parameters.md) · [执行](execution.md) · [梯度](differentiation.md) · [实用工具](utilities.md)\n")
     println(io, "本页由 `docs/generate_api_reference.jl` 根据源码导出清单和实际加载的方法生成。每项列出此包定义的方法签名；`where`、参数类型及关键字名按当前实现保留。关键字的默认值、参数/返回值说明和使用示例见对应主题页与原生帮助。只记录当前包的方法，不将 Julia 标准库的全部重载混入索引。\n")
     for (mod, exports) in GROUPS
         println(io, "## ", mod, "\n")
@@ -66,7 +67,7 @@ open(OUT, "w") do io
             end
             documentation = Base.Docs.doc(Base.Docs.Binding(mod, name))
             help = isnothing(documentation) ? "" : sprint(show, MIME"text/markdown"(), documentation)
-            if !isempty(help) && !occursin("No documentation found.", help) && !(name in (:positions, :ordered_positions, :TOFFOLIGate, :QMeasure, :QSelect, :trotter_propagator))
+            if !isempty(help) && !startswith(help, "No documentation found") && !(name in (:positions, :ordered_positions, :TOFFOLIGate, :QMeasure, :QSelect, :trotter_propagator))
                 help = replace(help, r"\[(`[^`]+`)\]\(@ref[^)]*\)" => s"\1")
                 # Old circuit help contains an obsolete vector-measurement example.
                 help = replace(help, "QMeasure([1, 2])" => "QMeasure(1)")

@@ -95,3 +95,16 @@ QubitsOperator(terms...)
 `oplist(term)` 取局部矩阵列表，`coeff(term)` 取系数；`matrix(observable)` / `matrix(n,observable)` 构造完整稠密矩阵（内存随寄存器指数增长），`simplify(operator; atol=...)` 合并等价项/删除小项，返回简化算符。`expectation(O,state)` 对纯态返回 `⟨ψ|O|ψ⟩`，对混态返回 `tr(Oρ)`，批次返回每个样本一项；`expectation(left,O,right)` 计算双边纯态矩阵元。
 
 完整算符代数、测量分组见[算符与测量指南](../operators-and-measurement.md)。
+
+## 线路绘图
+
+加载 `Plots` 和 `LaTeXStrings` 启用绘图扩展。`MOSSQuantum.QuantumCircuits.plot` 接受 `QCircuit` 或 `NoisyCircuit`，返回可继续编辑或保存的 `Plots.Plot`。
+
+```julia
+using MOSSQuantum, Plots, LaTeXStrings
+c = QCircuit([HGate(1), CNOTGate(1, 2), QMeasure(2; key=:m)])
+figure = MOSSQuantum.QuantumCircuits.plot(c; layout_algorithm=:sequential)
+savefig(figure, "circuit.png")
+```
+
+`layout_algorithm=:auto` 默认紧凑排列相互独立的操作。用 `qubit_names` 自定义量子位标签，或用 `show_parameters=false` 隐藏参数值。绘图也会标注条件分支和经典读出配置。`QuantumCircuits.circuit_plot` 是 `plot` 的别名。 [绘图选项](../../README.md#circuit-visualization)
