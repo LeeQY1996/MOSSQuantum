@@ -84,6 +84,9 @@ subsequently. Post-selection is rejected.
 A deterministic base state is evolved once per binding and copied for each
 measurement basis. Dynamic circuits are rerun independently for every group and
 shot. Group statistics include covariance between terms measured together.
+Deterministic estimation accumulates group statistics across chunks of at most
+`chunk_size` shots. Terminal readout errors consume randomness within each
+chunk. Keep the chunk size fixed when reproducing a noisy estimate with a seed.
 
 `run_sweep` accepts either an execution plan or an estimation plan. Parameter
 **columns** are points, rows are independent parameters. `shots` is per point;

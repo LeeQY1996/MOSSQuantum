@@ -31,6 +31,7 @@ ising_2d((m,n); kwargs...)
 | `trotter_propagator(h,t; order=2,stepsize=abs(t))` | 返回近似 `exp(tH)` 的电路 |
 | `trotter_propagator(h,(ti,tf); order=2,stepsize=0.01)` | 在给定参数区间构造传播电路；`order` 必须是至少 2 的正偶数 |
 | `fuse_gates(circuit; max_qubits=5)` | 返回融合相邻可合并门后的电路，受 `max_qubits` 限制；不是所有动态/噪声指令的通用优化器 |
+| `fuse_gates(circuit, CPUBackend(); max_qubits=2)` | 按 CPU 线路执行的选门规则预融合，块宽可取 1–5，结果可供多个初态复用 |
 
 物理时间 `τ`、`ℏ=1` 时传 `t=-im*τ`；实数 `t` 是未归一化虚时间映射，返回值不会自动归一化。稠密状态和矩阵的内存随量子位数指数增长。
 

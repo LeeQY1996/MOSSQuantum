@@ -22,7 +22,7 @@
 | `FREDKINGate(c,a,b)` | 受控交换 | 三比特门 |
 | `CONTROLCONTROLGate(c1,c2,t,U)` | 双控制目标矩阵 | 三比特门 |
 | `CCPHASEGate(c1,c2,t,θ,isparas=true)` | 双控制相位；此位置参数形式默认活动 | 三比特参数门 |
-| `QuantumGate(positions,U)` / `gate(positions,U)` | 任意 `2^N×2^N` 局部门矩阵；位置为整数/元组/向量 | 通用门对象 |
+| `QuantumGate(positions,U)` / `gate(positions,U)` | 位置为整数、元组或向量，构造时复制 `2^N×2^N` 局部门矩阵 | 通用门对象 |
 | `AdjointQuantumGate(g)` / `g'` | 共轭转置门包装；保留参数相关信息 | 伴随门 |
 
 命名参数形式 `RyGate(i; θ=θ)` 等还接受符号参数，详见[参数](parameters.md)。门矩阵接口本身不保证每个后端都能执行。
@@ -95,3 +95,16 @@ QubitsOperator(terms...)
 `oplist(term)` 取局部矩阵列表，`coeff(term)` 取系数；`matrix(observable)` / `matrix(n,observable)` 构造完整稠密矩阵（内存随寄存器指数增长），`simplify(operator; atol=...)` 合并等价项/删除小项，返回简化算符。`expectation(O,state)` 对纯态返回 `⟨ψ|O|ψ⟩`，对混态返回 `tr(Oρ)`，批次返回每个样本一项；`expectation(left,O,right)` 计算双边纯态矩阵元。
 
 完整算符代数、测量分组见[算符与测量指南](../operators-and-measurement.md)。
+
+## 线路绘图
+
+加载 `Plots` 和 `LaTeXStrings` 启用绘图扩展。`MOSSQuantum.QuantumCircuits.plot` 接受 `QCircuit` 或 `NoisyCircuit`，返回可继续编辑或保存的 `Plots.Plot`。
+
+```julia
+using MOSSQuantum, Plots, LaTeXStrings
+c = QCircuit([HGate(1), CNOTGate(1, 2), QMeasure(2; key=:m)])
+figure = MOSSQuantum.QuantumCircuits.plot(c; layout_algorithm=:sequential)
+savefig(figure, "circuit.png")
+```
+
+`layout_algorithm=:auto` 默认紧凑排列相互独立的操作。用 `qubit_names` 自定义量子位标签，或用 `show_parameters=false` 隐藏参数值。绘图也会标注条件分支和经典读出配置。`QuantumCircuits.circuit_plot` 是 `plot` 的别名。 [绘图选项](../../README.md#circuit-visualization)

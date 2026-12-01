@@ -78,7 +78,7 @@ batch = batch_qubit_encoding([0.0 1.0; 0.0 0.0])
 | `distance2(x,y)` / `distance(x,y)` | 存储内积诱导的平方距离/距离；不是迹距离；批次逐样本计算 |
 | `permute(state,order::Vector{Int})` | 按量子位轴排列生成新状态；`order` 应为完整排列 |
 | `schmidt_numbers(ρ::DensityMatrix)` | `Hermitian(storage(ρ))` 的特征值；不进行双体切分 |
-| `renyi_entropy(ρ; α=1)` | 用密度矩阵特征值求 Rényi 熵；`α=1` 为 von Neumann 熵，以 2 为底的对数 |
+| `renyi_entropy(ρ; α=1)` | 用密度矩阵特征值求以 2 为底的 Rényi 熵。`α=0` 为秩的对数，`α=1` 为 von Neumann 熵，`α=Inf` 为最小熵 |
 
 ```julia
 partial_tr(state, sites::Vector{Int})

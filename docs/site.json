@@ -39,6 +39,10 @@
       "docs/api/gates.md"
     ],
     [
+      "OpenQASM 3.0 线路交换",
+      "docs/openqasm.md"
+    ],
+    [
       "参数",
       "docs/api/parameters.md"
     ],
