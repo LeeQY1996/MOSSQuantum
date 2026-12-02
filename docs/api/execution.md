@@ -21,6 +21,8 @@
 
 `ShotResult` 保留尝试与接受信息、末态样本、中途测量记录和经典寄存器。`CountsResult` 保留尝试数、接受数、读出量子位及末态计数。对批次调用 `execute` 时，每个成员各有 `shots` 次尝试。后选择可能让各成员接受的样本数不同。要独立重放中间测量，调用 `execute` 或线路形式的 `sample`、`counts`。对 `simulate(...).state` 采样只读取该次执行的末态分布。
 
+密集 CPU 后端和接入状态复用的后端在同一次 `execute` 调用中只演化一次内置确定性前缀。每发从该前缀的输出重新开始，并按原顺序处理测量、反馈和后选择。随机 Kraus 通道及自定义指令会结束可复用的前缀。
+
 ```julia
 using MOSSQuantum, Random
 c = QCircuit([HGate(1), CNOTGate(1, 2)])
@@ -33,7 +35,7 @@ e = estimate(QubitsTerm(1=>"Z", 2=>"Z"), c, s;
 
 直接对 `QMeasure`/`QSelect` 调用 `apply!` 的返回值是测量元数据/选择概率；这两个叶指令通过 `measure!`/`post_select!` 使用时应按各自返回约定接收，而不是把元数据赋给状态。
 
-`measure!(state,pos; auto_reset=true,rng=...)` 保留寄存器并原地坍缩，返回测量结果和对应概率；批次逐样本返回向量。`measure(state,pos; rng=...)` 的纯态非原地路径移除测量位并返回约化态、结果、概率。`post_select!`/`post_select` 类似地固定选择某结果；零概率选择会报错，完整重载见逐项参考。
+`measure!(state,pos; auto_reset=true,rng=...)` 保留寄存器并原地坍缩，返回测量结果和对应概率；批次逐样本返回向量。`measure(state,pos; rng=...)` 的纯态非原地路径移除测量位并返回约化态、结果、概率。`post_select!` 和 `post_select` 固定选择某个结果并归一化输出态。纯态后选择返回所选分支的平方范数，输入已归一化时该权重就是结果概率。原地操作在写入前检查权重是否为有限正数。完整重载见逐项参考。
 
 ## 后端协议与能力查询
 

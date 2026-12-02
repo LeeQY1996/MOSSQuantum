@@ -93,3 +93,65 @@ using MOSSQuantum, Test, Random
     @test_throws ArgumentError parse_qasm("qubit q; x q;")
     @test_throws ArgumentError write_qasm(QCircuit([BitFlip(1; p=0.2)]))
 end
+
+@testset "OpenQASM register order, broadcast angles and source lines" begin
+    header = "OPENQASM 3.0; include \"stdgates.inc\";\n"
+    n = 256
+    declarations = join("qubit q$i; bit c$i;\n" for i in 1:n)
+    operations = join("h q$i; c$i = measure q$i;\n" for i in 1:n)
+    program = parse_qasm(header * declarations * operations)
+    @test nqubits(program) == n
+    @test length(program.circuit) == 2n
+    @test all(i -> only(positions(program.circuit[2i - 1])) == i, 1:n)
+
+    source = header * """
+        /* Unicode identifier and
+           a broadcast with a scalar operand. */
+        gate rotated(φ) control, target { rx(φ/2) target; cx control,target; }
+        qubit single;
+        qubit[3] θ;
+        x single;
+        rotated(π) single,θ;
+        rz((π + π)/8) θ;
+        """
+    broadcast = parse_qasm(SubString("  " * source, 3))
+    reference = QCircuit([XGate(1)])
+    for i in 2:4
+        push!(reference, RxGate(i, pi/2))
+        push!(reference, CNOTGate(1, i))
+    end
+    for i in 2:4
+        push!(reference, RzGate(i, pi/4))
+    end
+    @test storage(simulate(broadcast).state) ≈ storage(simulate(reference, StateVector(4)).state)
+
+    missing = join(("OPENQASM 3.0;", "include \"stdgates.inc\";", "/* comment", "continued */",
+                    "qubit q;", "h missing;"), "\r\n")
+    @test_throws "OpenQASM line 6: unknown register 'missing'" parse_qasm(missing)
+    @test_throws "OpenQASM line 5" parse_qasm("OPENQASM 3.0;\nqubit q\n/* a\nb */\n")
+end
+
+@testset "OpenQASM exports sparse register references" begin
+    source = """
+        OPENQASM 3.0;
+        include "stdgates.inc";
+        qubit[20000] θ;
+        qubit extra;
+        bit[20000] δ;
+        h θ[19999];
+        cx θ[19999], extra;
+        δ[19999] = measure extra;
+        """
+    program = parse_qasm(source)
+    serialized = write_qasm(program)
+    @test serialized == source
+    @test (@allocated write_qasm(program)) < 200_000
+    @test occursin("qubit[1000000] q;", write_qasm(QCircuit(); nqubits=1_000_000))
+
+    push!(program.circuit, QMeasure(1; key=Symbol("δ[019999]")))
+    @test_throws "undeclared bit" write_qasm(program)
+    reordered = parse_qasm("qubit q; bit[2] c;")
+    condition = ClassicalCondition((Symbol("c[1]"), Symbol("c[0]")), 1)
+    push!(reordered.circuit, Conditional(condition, QCircuit([XGate(1)])))
+    @test_throws "one complete register" write_qasm(reordered)
+end

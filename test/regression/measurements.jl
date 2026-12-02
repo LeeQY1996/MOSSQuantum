@@ -72,6 +72,7 @@
             actual = gradient(loss, v)[1]
             expected = fdm_gradient(loss, v)
             @test actual ≈ expected atol=1e-7 rtol=1e-7
+            @test gradient(loss, ComplexF32.(v))[1] ≈ expected atol=2e-5 rtol=2e-5
         end
     end
 

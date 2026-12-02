@@ -20,6 +20,27 @@ end
     @test norm(reduced) ≈ 1
 end
 
+@testset "Dense marginal readout with offset contiguous registers" begin
+    weights = collect(1:32) ./ sum(1:32)
+    first_state = StateVector(sqrt.(weights))
+    second_state = StateVector(sqrt.(reverse(weights)))
+    first_density, second_density = DensityMatrix(first_state), DensityMatrix(second_state)
+    pure_batch = BatchStateVector([first_state, second_state])
+    mixed_batch = BatchDensityMatrix([first_density, second_density])
+    for qubits in ((), 1:3, 2:4, 3:5, [5], [4, 3], [2, 4])
+        expected = zeros(2^length(qubits), 2)
+        for (column, distribution) in enumerate((weights, reverse(weights))), basis in 0:31
+            bits = digits(basis; base=2, pad=5)
+            outcome = sum(2^(i - 1) * bits[q] for (i, q) in enumerate(qubits); init=0)
+            expected[outcome + 1, column] += distribution[basis + 1]
+        end
+        @test probabilities(first_state; qubits) ≈ expected[:, 1]
+        @test probabilities(first_density; qubits) ≈ expected[:, 1]
+        @test probabilities(pure_batch; qubits) ≈ expected
+        @test probabilities(mixed_batch; qubits) ≈ expected
+    end
+end
+
 @testset "Terminal readout API" begin
     bell = StateVector(ComplexF64[1, 0, 0, 1] / sqrt(2))
     rho = DensityMatrix(bell)

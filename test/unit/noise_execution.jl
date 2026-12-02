@@ -31,10 +31,36 @@ using Random, LinearAlgebra
     @test readout_probabilities(initial,correlated;qubits=[1]) == [0,1]
     @test execute(QCircuit(),initial;shots=10,qubits=[1],readout=correlated).counts == Dict("1"=>10)
     @test execute(QCircuit(),initial;shots=10,qubits=[2,1],readout=correlated).counts == Dict("11"=>10)
+    @test execute(QCircuit(),initial;shots=10,qubits=[1],readout=correlated,result=:counts).counts == Dict("1"=>10)
     @test readout_probabilities(initial,correlated;qubits=Int[]) == [1]
     snapshot = copy(initial)
     execute(QCircuit(),initial;shots=20,readout=error)
     @test initial == snapshot
+end
+
+@testset "Deterministic terminal counts" begin
+    circuit = QCircuit([HGate(1), XGate(3)])
+    state = StateVector(3)
+    qubits = (3, 2, 1)
+    reference_rng = Xoshiro(11)
+    reference = execute(circuit, state; shots=120, qubits, rng=reference_rng)
+    @test Set(keys(reference.counts)) == Set(["100", "101"])
+    for chunk_size in (1, 23, 256)
+        rng = Xoshiro(11)
+        result = execute(circuit, state; shots=120, qubits, rng, result=:counts, chunk_size)
+        @test result.counts == reference.counts
+        @test result.shots == result.accepted == 120
+        @test result.qubits == collect(qubits)
+        @test rand(rng) == rand(copy(reference_rng))
+    end
+    empty = QCircuit()
+    @test execute(empty, state; shots=5, qubits=(), result=:counts).counts == Dict("" => 5)
+    @test isempty(execute(empty, state; shots=0, result=:counts).counts)
+
+    wide_state = StateVector(12)
+    rng = Xoshiro(1)
+    execute(empty, wide_state; shots=10, rng, result=:counts)
+    @test (@allocated execute(empty, wide_state; shots=10_000, rng, result=:counts)) < 1_000_000
 end
 
 @testset "Noise rules and explicit idle times" begin
@@ -240,6 +266,24 @@ MOSSQuantum.backend(::State) = OtherBackend()
 MOSSQuantum.probabilities(::OtherBackend,::State;qubits=1:1) = isempty(qubits) ? [1.] : [.25,.75]
 struct BadDistributionBackend <: AbstractBackend end
 MOSSQuantum.probabilities(::BadDistributionBackend,::State;qubits=1:1) = isempty(qubits) ? [1.] : [.2,.3,.5]
+
+mutable struct BatchDistributionBackend{T} <: AbstractBackend
+    distribution::T
+    calls::Vector{Vector{Int}}
+    single_calls::Int
+end
+BatchDistributionBackend(distribution) = BatchDistributionBackend(distribution, Vector{Int}[], 0)
+
+function MOSSQuantum.probabilities(b::BatchDistributionBackend,
+        ::Union{BatchStateVector,BatchDensityMatrix}; qubits)
+    push!(b.calls, collect(qubits))
+    return b.distribution
+end
+function MOSSQuantum.probabilities(b::BatchDistributionBackend,
+        state::Union{StateVector,DensityMatrix}; qubits)
+    b.single_calls += 1
+    return probabilities(CPUBackend(), state; qubits)
+end
 end
 
 @testset "Noise respects explicit backend and distributions" begin
@@ -253,4 +297,33 @@ end
     @test_throws DimensionMismatch execute(QCircuit(),s;shots=1,backend=f.BadDistributionBackend(),readout=flip,result=:counts)
     @test_throws DimensionMismatch readout_probabilities(s,flip;backend=f.BadDistributionBackend())
     @test supports(CPUBackend(),DensityMatrixEvolution(),StateVector(1))
+end
+
+@testset "Reported batch probabilities use one backend marginal" begin
+    fixture = NoiseBackendBoundaryFixture
+    input_weights = reshape(collect(1.0:16.0), 8, 2)
+    input_weights ./= sum(input_weights; dims=1)
+    pure = BatchStateVector(sqrt.(input_weights))
+    transition = [0.1 0.6 0.2 0.1; 0.4 0.1 0.3 0.2;
+                  0.3 0.2 0.1 0.4; 0.2 0.4 0.3 0.1]
+    errors = [ReadoutError((2, 1), transition), ReadoutError(3; p0_to_1=1, p1_to_0=1)]
+    expected = zeros(4, 2)
+    for member in 1:2, basis in 0:7, reported in 0:3
+        actual = ((basis >> 1) & 1) + 2 * (basis & 1)
+        target = (1 - ((basis >> 2) & 1)) + 2 * ((reported >> 1) & 1)
+        expected[target+1, member] += input_weights[basis+1, member] * transition[actual+1, reported+1]
+    end
+    for state in (pure, BatchDensityMatrix(pure))
+        ideal = probabilities(state; qubits=(3, 1, 2))
+        backend = fixture.BatchDistributionBackend(copy(ideal))
+        @test readout_probabilities(state, errors; qubits=(3, 1), backend) ≈ expected
+        @test backend.calls == [[3, 1, 2]]
+        @test backend.single_calls == 0
+        @test backend.distribution == ideal
+
+        wrong_shape = fixture.BatchDistributionBackend(ideal[:, 1:1])
+        @test_throws DimensionMismatch readout_probabilities(state, errors; qubits=(3, 1), backend=wrong_shape)
+        wrong_type = fixture.BatchDistributionBackend(complex.(ideal))
+        @test_throws ArgumentError readout_probabilities(state, errors; qubits=(3, 1), backend=wrong_type)
+    end
 end

@@ -83,9 +83,18 @@ op(x::Gate) = reshape(mat(x), ntuple(i->2, 2*nqubits(x)))
 
 
 """
-	ordered_positions(x::Gate)
+    ordered_positions(gate::Gate)
+
+Return the positions of `gate` in ascending order, as used by `ordered_mat(gate)`.
 """
-ordered_positions(x::Gate) = Tuple(sort([positions(x)...]))
+function ordered_positions(x::Gate)
+    register = Tuple(positions(x))
+    if register isa Tuple{Vararg{Int}}
+        _is_pos_ordered(register) && return register
+        length(register) == 2 && return minmax(register...)
+    end
+    return Tuple(sort!([register...]))
+end
 
 
 """
@@ -160,6 +169,10 @@ function _is_pos_ordered(pos)
 end
 
 function _get_norm_order(key::NTuple{N, Int}, p::AbstractArray) where N
+	if N == 2
+		key[1] <= key[2] && return key, p
+		return reverse(key), permute(p, (2, 1, 4, 3))
+	end
 	seq = sortperm([key...])
 	perm = (seq..., [s + N for s in seq]...)
 	return key[seq], permute(p, perm)

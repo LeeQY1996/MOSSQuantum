@@ -78,6 +78,26 @@
     @test !Base.mightalias(storage(BatchStateVector(view(backing, :, :); copy=false)), backing)
 end
 
+@testset "Resized borrowed storage is rejected before CPU execution" begin
+    for (constructor, count) in ((StateVector, 4), (DensityMatrix, 16))
+        data = zeros(Float64, count)
+        data[1] = 1
+        state = constructor(data, 2)
+        resize!(data, 2count)
+        fill!(view(data, (count + 1):(2count)), 0)
+        for operation in (XGate(1), QCircuit([HGate(2), XGate(1)]))
+            original = copy(data)
+            @test_throws DimensionMismatch apply!(operation, state)
+            @test data == original
+            copyto!(data, original)
+        end
+        @test_throws DimensionMismatch probabilities(state; qubits=())
+        @test_throws DimensionMismatch expectation(QubitsTerm(1 => "Z"), state)
+        resize!(data, count)
+        @test apply!(XGate(1), state) === state
+    end
+end
+
 @testset "Ownership across state representations" begin
     state = StateVector([1.0, 0.0, 0.0, 0.0])
     borrowed = BatchStateVector(state)
@@ -103,6 +123,17 @@ end
         @test !Base.mightalias(storage(joined), storage(state))
         @test storage(joined)[:, 1] == storage(state)
     end
+end
+
+@testset "State concatenation requires state operands" begin
+    @test_throws UndefKeywordError cat()
+    zero_state, one_state = StateVector([1.0, 0.0]), StateVector([0.0, 1.0])
+    @test cat(zero_state) === zero_state
+    joined = cat(zero_state, one_state)
+    @test storage(joined) == [0.0, 0.0, 1.0, 0.0]
+    density = DensityMatrix(zero_state)
+    @test cat(density) === density
+    @test storage(cat(density, DensityMatrix(one_state))) == storage(DensityMatrix(joined))
 end
 
 @testset "Circuit ownership and container returns" begin

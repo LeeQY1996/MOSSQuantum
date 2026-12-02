@@ -69,11 +69,25 @@ function backend(state::Union{StateVector,DensityMatrix,BatchStateVector,BatchDe
     throw(ArgumentError("no default backend is registered for dense storage $(typeof(state.data)); implement backend(state) for this storage type"))
 end
 
+@inline function _check_cpu_storage_length(state::StateVector)
+    length(state.data) == _state_dimension(nqubits(state)) ||
+        throw(DimensionMismatch("state length must equal 2^n"))
+    return nothing
+end
+
+@inline function _check_cpu_storage_length(state::DensityMatrix)
+    length(state.data) == _state_density_dimension(nqubits(state))^2 ||
+        throw(DimensionMismatch("density length must equal 4^n"))
+    return nothing
+end
+
+_check_cpu_storage_length(::_DenseBatchState) = nothing
+
 @inline function _require_cpu_storage(state::Union{StateVector,DensityMatrix,BatchStateVector,BatchDensityMatrix},
                                      operation, action::Symbol=:apply)
     _cpu_storage_supported(state.data) ||
         throw(UnsupportedOperation(CPUBackend(), operation, state, action))
-    return nothing
+    return _check_cpu_storage_length(state)
 end
 
 """
@@ -128,6 +142,10 @@ function _check_cpu_gate_positions(operation)
         register = positions(operation)
         length(register) == nqubits(operation) && allunique(register) ||
             throw(ArgumentError("gate positions must be distinct and match its qubit count"))
+        ordered = ordered_positions(operation)
+        length(ordered) == length(register) && QuantumCircuits._is_pos_ordered(ordered) &&
+            all(position -> position in register, ordered) ||
+            throw(ArgumentError("ordered gate positions must match its register in ascending order"))
     end
     return nothing
 end
@@ -290,6 +308,7 @@ end
 function expectation(b::CPUBackend, observable, state::_DenseCPUState)
     supports(b, observable, state; action=:expectation) ||
         throw(UnsupportedOperation(b, observable, state, :expectation))
+    _check_cpu_storage_length(state)
     _check_cpu_observable(observable, state)
     return _cpu_expectation(observable, state)
 end

@@ -52,67 +52,90 @@ function euler_angles(m)
     return t,p,l,g
 end
 
-function condition_text(cond, cregs, bits)
+function classical_wire(registers, key)
+    name = String(key)
+    register = get(registers, name, nothing)
+    !isnothing(register) && register.scalar && return (register, 1)
+    indexed = match(r"^(.+)\[(0|[1-9][0-9]*)\]$", name)
+    isnothing(indexed) && return nothing
+    register = get(registers, indexed.captures[1], nothing)
+    (isnothing(register) || register.scalar) && return nothing
+    index = tryparse(Int, indexed.captures[2])
+    return !isnothing(index) && index < register.width ? (register, index + 1) : nothing
+end
+
+function condition_text(cond, bit::B) where {B}
     cond.source == :reported || throw(ArgumentError("cannot export physical-only feedback"))
-    if length(cond.keys) == 1 && only(cond.keys) in bits
-        # A single bit compares to a bit literal, also accepted by Qiskit.
-        return "$(only(cond.keys)) == $(cond.value == 1 ? "true" : "false")"
-    end
-    for r in cregs
-        if length(cond.keys) == r.width && all(cond.keys[i] == Symbol(wire(r,i)) for i in 1:r.width)
-            return "$(r.name) == $(cond.value)"
+    first_wire = bit(first(cond.keys))
+    if !isnothing(first_wire)
+        if length(cond.keys) == 1
+            # A single bit compares to a bit literal, also accepted by Qiskit.
+            return "$(only(cond.keys)) == $(cond.value == 1 ? "true" : "false")"
+        end
+        register, _ = first_wire
+        if length(cond.keys) == register.width &&
+                all(i -> bit(cond.keys[i]) == (register, i), eachindex(cond.keys))
+            return "$(register.name) == $(cond.value)"
         end
     end
     throw(ArgumentError("condition must compare one declared bit or one complete register"))
 end
 
-function emit!(io, circuit, p, qnames, bits, indent="")
+function emit_line!(io, indent, qname::Q, positions, prefix...) where {Q}
+    print(io, indent, prefix...)
+    join(io, (qname(position) for position in positions), ", ")
+    println(io, ';')
+end
+
+function emit!(io, circuit, qname::Q, bit::B, indent="") where {Q,B}
     for op in circuit
         if op isa QCircuit
-            emit!(io, op, p, qnames, bits, indent)
+            emit!(io, op, qname, bit, indent)
             continue
         elseif op isa Conditional
-            condition = condition_text(op.condition, p.cregs, bits)
+            condition = condition_text(op.condition, bit)
             println(io, indent, "if (", condition, ") {")
-            emit!(io, op.then_branch, p, qnames, bits, indent * "  ")
+            emit!(io, op.then_branch, qname, bit, indent * "  ")
             if !isempty(op.else_branch)
                 println(io, indent, "} else {")
-                emit!(io, op.else_branch, p, qnames, bits, indent * "  ")
+                emit!(io, op.else_branch, qname, bit, indent * "  ")
             end
             println(io, indent, "}")
             continue
         end
         pos = positions(op)
         allunique(pos) || throw(ArgumentError("a gate cannot use a qubit twice"))
-        args = join((qnames[i] for i in pos), ", ")
-        line(s) = println(io, indent, s, ";")
         if op isa QMeasure
             op.keep || throw(ArgumentError("OpenQASM measurement must keep the qubit"))
-            isnothing(op.key) || op.key in bits || throw(ArgumentError("undeclared bit $(op.key)"))
-            dest = isnothing(op.key) ? "" : "$(op.key) = "
-            line(dest * "measure " * args)
-            op.auto_reset && line("reset " * args)
+            isnothing(op.key) || !isnothing(bit(op.key)) || throw(ArgumentError("undeclared bit $(op.key)"))
+            if isnothing(op.key)
+                emit_line!(io, indent, qname, pos, "measure ")
+            else
+                emit_line!(io, indent, qname, pos, op.key, " = measure ")
+            end
+            op.auto_reset && emit_line!(io, indent, qname, pos, "reset ")
         elseif op isa QuantumMap{1} && kraus_matrices(op) == kraus_matrices(ResetChannel(1))
-            line("reset " * args)
+            emit_line!(io, indent, qname, pos, "reset ")
         elseif op isa AdjointQuantumGate && op.parent isa Union{SGate,TGate}
-            line((op.parent isa SGate ? "sdg " : "tdg ") * args)
+            name = op.parent isa SGate ? "sdg " : "tdg "
+            emit_line!(io, indent, qname, pos, name)
         elseif op isa Gate && haskey(gate_names, typeof(op isa AdjointQuantumGate ? op.parent : op))
             parent = op isa AdjointQuantumGate ? op.parent : op
             pars = parameters(parent)
             isnothing(pars) || all(isfinite, pars) || throw(ArgumentError("gate angles must be finite"))
             angles = isnothing(pars) ? "" : "(" * join(pars, ", ") * ")"
             prefix = op isa AdjointQuantumGate ? "inv @ " : ""
-            line(prefix * gate_names[typeof(parent)] * angles * " " * args)
+            emit_line!(io, indent, qname, pos, prefix, gate_names[typeof(parent)], angles, ' ')
         elseif op isa CONTROLGate || (op isa AdjointQuantumGate && op.parent isa CONTROLGate)
             target = op isa CONTROLGate ? op.target : op.parent.target'
             angles = euler_angles(target)
-            line("cu(" * join(angles, ", ") * ") " * args)
+            emit_line!(io, indent, qname, pos, "cu(", join(angles, ", "), ") ")
         elseif op isa Gate{1}
             t, phi, lambda, g = euler_angles(mat(op))
-            iszero(lambda) || line("p($lambda) $args")
-            iszero(t) || line("ry($t) $args")
-            iszero(phi) || line("p($phi) $args")
-            iszero(g) || line("gphase($g)")
+            iszero(lambda) || emit_line!(io, indent, qname, pos, "p(", lambda, ") ")
+            iszero(t) || emit_line!(io, indent, qname, pos, "ry(", t, ") ")
+            iszero(phi) || emit_line!(io, indent, qname, pos, "p(", phi, ") ")
+            iszero(g) || println(io, indent, "gphase(", g, ");")
         else
             throw(ArgumentError("unsupported OpenQASM export instruction $(typeof(op))"))
         end
@@ -129,9 +152,20 @@ function write_qasm(p::OpenQASMProgram)
         size = r.scalar ? "" : "[$(r.width)]"
         println(io, kind, size, " ", r.name, ";")
     end
-    qnames = [wire(r,i) for r in p.qregs for i in 1:r.width]
-    bits = Set(Symbol(wire(r,i)) for r in p.cregs for i in 1:r.width)
-    emit!(io, p.circuit, p, qnames, bits)
+    # Resolve only the wires referenced by instructions.
+    register_ends = cumsum(Int[r.width for r in p.qregs])
+    qnames = Dict{Int,String}()
+    qname(position) = get!(qnames, position) do
+        index = searchsortedfirst(register_ends, position)
+        offset = index == 1 ? 0 : register_ends[index-1]
+        wire(p.qregs[index], position - offset)
+    end
+    registers = Dict(r.name => r for r in p.cregs)
+    bits = Dict{Symbol,Union{Nothing,Tuple{Register,Int}}}()
+    bit(key) = get!(bits, key) do
+        classical_wire(registers, key)
+    end
+    emit!(io, p.circuit, qname, bit)
     return String(Base.take!(io))
 end
 

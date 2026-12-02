@@ -4,11 +4,6 @@ function _check_batch_density_gate(operation::Gate, state::Union{BatchDensityMat
     supports(CPUBackend(), operation, state) ||
         throw(UnsupportedOperation(CPUBackend(), operation, state, :apply))
     validate_positions(operation, nqubits(state))
-    register = Tuple(positions(operation))
-    length(register) == nqubits(operation) && length(unique(register)) == length(register) ||
-        throw(ArgumentError("gate positions must be distinct and match its qubit count"))
-    Tuple(ordered_positions(operation)) == Tuple(sort(collect(register))) ||
-        throw(ArgumentError("ordered gate positions must match its register"))
     dimension = 2^nqubits(operation)
     for data in (mat(operation), ordered_mat(operation))
         size(data) == (dimension, dimension) ||
@@ -56,6 +51,10 @@ function _cpu_apply!(operation::Gate, state::BatchDensityMatrix)
     _check_batch_density_gate(operation, state)
     T = _batch_density_execution_type(operation, eltype(state))
     state = T == eltype(state) ? state : convert(BatchDensityMatrix{T}, state)
+    return apply_threaded!(operation, state)
+end
+
+function apply_threaded!(operation::Gate, state::BatchDensityMatrix)
     data, nq = storage(state), nqubits(state)
     _run_batch_columns!(data, batch_size(state)) do b
         _dm_apply_threaded!(operation, vec(view(data, :, :, b)), nq)

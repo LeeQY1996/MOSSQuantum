@@ -1,6 +1,11 @@
-
-
-
+@testset "Phase angles across integer word widths" begin
+    rotation = MOSSQuantum.QuantumCircuits.Gates.R
+    @test rotation(2)[2, 2] ≈ im
+    @test imag(rotation(64)[2, 2]) == ldexp(Float64(pi), -63)
+    @test imag(rotation(65)[2, 2]) == ldexp(Float64(pi), -64)
+    @test rotation(typemax(Int)) == ComplexF64[1 0; 0 1]
+    @test_throws DomainError rotation(0)
+end
 
 function check_onebody_single(::Type{T}, L::Int, c::Int) where {T<:Number}
     state1 = rand_state(T, L)

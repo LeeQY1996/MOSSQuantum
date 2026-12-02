@@ -377,6 +377,18 @@ function _estimate_gradient(method::ParameterShift,objective::Union{ExpectationO
     end
     return _gradient_result(value,gradient,covariance,copy(covariance),shots,evaluations)
 end
+function _check_perturbation_spacing(upper, lower, method_name)
+    spacing = upper - lower
+    iszero(spacing) && throw(ArgumentError("$method_name step is below parameter resolution"))
+    isfinite(spacing) || throw(ArgumentError("$method_name step overflows the parameter spacing"))
+    return nothing
+end
+
+function _difference_quotient(upper_value, lower_value, spacing)
+    difference = upper_value - lower_value
+    return isfinite(difference) ? difference / spacing : upper_value / spacing - lower_value / spacing
+end
+
 function _estimate_gradient(method::FiniteDifference,objective,values::AbstractVector{<:Real};
                             rng::Random.AbstractRNG=Random.default_rng(),statistics::Bool=true)
     x = _gradient_input(objective,values)
@@ -387,9 +399,7 @@ function _estimate_gradient(method::FiniteDifference,objective,values::AbstractV
     # Check every perturbation before evaluating the objective or consuming RNG.
     for i in eachindex(x)
         upper,lower = x[i] + method.step,x[i] - method.step
-        spacing = upper - lower
-        iszero(spacing) && throw(ArgumentError("difference step is below parameter resolution"))
-        isfinite(spacing) || throw(ArgumentError("difference step overflows the parameter spacing"))
+        _check_perturbation_spacing(upper, lower, "difference")
         if validate_perturbations
             work[i] = upper
             _validate_sampled_bound(objective,bind_parameters(objective.template,work,objective.parameter_map))
@@ -413,8 +423,11 @@ function _estimate_gradient(method::FiniteDifference,objective,values::AbstractV
         b = objective isa ShotExpectationObjective ? _gradient_observation(objective,work,rng) :
             _exact_gradient_observation(objective,work)
         copyto!(work,x)
-        gradient[i] = (a.value-b.value)/spacing
-        statistics && (covariance[i,i] = (a.variance+b.variance)/spacing/spacing)
+        gradient[i] = _difference_quotient(a.value, b.value, spacing)
+        if statistics
+            deviation = hypot(sqrt(a.variance), sqrt(b.variance)) / spacing
+            covariance[i, i] = abs2(deviation)
+        end
         shots = Base.checked_add(shots,Base.checked_add(a.shots,b.shots)); evaluations += 2
     end
     if !statistics
@@ -423,31 +436,63 @@ function _estimate_gradient(method::FiniteDifference,objective,values::AbstractV
     end
     return _gradient_result(value,gradient,covariance,copy(covariance),shots,evaluations)
 end
-function _estimate_gradient(method::SPSAGradient,objective,values::AbstractVector{<:Real};rng::Random.AbstractRNG=Random.default_rng())
+function _estimate_gradient(method::SPSAGradient, objective, values::AbstractVector{<:Real};
+                            rng::Random.AbstractRNG=Random.default_rng(), statistics::Bool=true)
     x = _gradient_input(objective,values)
     _require_sampled_gradient_support(method,objective,x)
-    value = _gradient_observation(objective,x,rng)
-    n,m = length(x),method.directions
-    gradient = zeros(n); sampling = zeros(n,n)
-    shots,evaluations = value.shots,1
-    n==0 && return _gradient_result(value,gradient,sampling,copy(sampling),shots,evaluations)
-    samples = zeros(n,m)
-    for j in 1:m
-        direction = [rand(rng,Bool) ? 1.0 : -1.0 for _ in 1:n]
-        plus,minus = x+method.step*direction,x-method.step*direction
-        all(plus .!= minus) || throw(ArgumentError("SPSA step is below parameter resolution"))
-        a,b = _gradient_observation(objective,plus,rng),_gradient_observation(objective,minus,rng)
-        samples[:,j] .= ((a.value-b.value)/(2method.step))*direction
-        sampling .+= ((a.variance+b.variance)/(4method.step^2*m^2))*(direction*direction')
-        shots = Base.checked_add(shots,Base.checked_add(a.shots,b.shots)); evaluations += 2
+    upper, lower = x .+ method.step, x .- method.step
+    foreach((a, b) -> _check_perturbation_spacing(a, b, "SPSA"), upper, lower)
+    value = _gradient_observation(objective, x, rng)
+    n, m = length(x), method.directions
+    gradient = zeros(n)
+    if n == 0
+        return statistics ? _gradient_result(value, gradient, zeros(0, 0), zeros(0, 0), value.shots, 1) :
+                            (value.value, gradient)
     end
-    gradient .= vec(sum(samples;dims=2))/m
-    centered = samples .- gradient
-    covariance = m>1 ? (centered*centered')/(m*(m-1)) : nothing
-    return _gradient_result(value,gradient,sampling,covariance,shots,evaluations)
+
+    sampling = statistics ? zeros(n, n) : nothing
+    covariance = statistics && m > 1 ? zeros(n, n) : nothing
+    covariance_denominator = Float64(m) * (m - 1)
+    plus, minus, update = similar(x), similar(x), similar(x)
+    shots, evaluations = value.shots, 1
+    for direction in 1:m
+        for i in eachindex(x)
+            if rand(rng, Bool)
+                plus[i], minus[i] = upper[i], lower[i]
+            else
+                plus[i], minus[i] = lower[i], upper[i]
+            end
+        end
+        a = _gradient_observation(objective, plus, rng)
+        b = _gradient_observation(objective, minus, rng)
+        @. update = _difference_quotient(a.value, b.value, plus - minus) - gradient
+        @. gradient += update / direction
+        if !isnothing(covariance) && direction > 1
+            # Welford's rank-one update, scaled to the covariance of the mean.
+            weight = (direction - 1) / (direction * covariance_denominator)
+            BLAS.syr!('U', weight, update, covariance)
+        end
+        if !isnothing(sampling)
+            deviation = hypot(sqrt(a.variance), sqrt(b.variance)) / m
+            if !iszero(deviation)
+                @. update = deviation / (plus - minus)
+                BLAS.syr!('U', 1.0, update, sampling)
+            end
+        end
+        shots = Base.checked_add(shots, Base.checked_add(a.shots, b.shots))
+        evaluations += 2
+    end
+    if !statistics
+        all(isfinite, gradient) || throw(ArgumentError("gradient statistics overflowed"))
+        return value.value, gradient
+    end
+    LinearAlgebra.copytri!(sampling, 'U')
+    isnothing(covariance) || LinearAlgebra.copytri!(covariance, 'U')
+    return _gradient_result(value, gradient, sampling, covariance, shots, evaluations)
 end
 function value_and_gradient(method::Union{ParameterShift,FiniteDifference,SPSAGradient},objective,values::AbstractVector{<:Real};rng::Random.AbstractRNG=Random.default_rng(),budget=nothing)
-    if method isa FiniteDifference && !(objective isa ShotExpectationObjective)
+    if (method isa FiniteDifference && !(objective isa ShotExpectationObjective)) ||
+       (method isa SPSAGradient && objective isa Union{Function,ExpectationObjective,ShotExpectationObjective})
         return _with_shot_budget(budget,required_shots(method,objective,values)) do
             _estimate_gradient(method,objective,values;rng,statistics=false)
         end
@@ -459,6 +504,12 @@ end
 function required_shots(method::Union{ParameterShift,FiniteDifference,SPSAGradient},objective,values::AbstractVector{<:Real})
     x = _gradient_input(objective,values)
     _require_sampled_gradient_support(method,objective,x)
+    if method isa Union{FiniteDifference,SPSAGradient}
+        name = method isa FiniteDifference ? "difference" : "SPSA"
+        for parameter in x
+            _check_perturbation_spacing(parameter + method.step, parameter - method.step, name)
+        end
+    end
     calls = if method isa ParameterShift
         recipes = Any[]
         bound = bind_parameters(objective.template,x,objective.parameter_map)

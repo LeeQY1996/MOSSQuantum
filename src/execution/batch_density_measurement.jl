@@ -12,7 +12,7 @@ measure!(batch::BatchDensityMatrix, position::Int; auto_reset::Bool=true,
 function _cpu_apply!(instruction::QMeasure, batch::BatchDensityMatrix;
                 rng::Random.AbstractRNG=Random.default_rng())
     instruction.keep || throw(ArgumentError("in-place measurement must keep the measured qubit"))
-    distributions = _batch_measurement_probabilities(batch, instruction.position)
+    distributions, weights = _batch_measurement_probabilities(batch, instruction.position)
     outcomes = Vector{Int}(undef, batch_size(batch))
     probabilities = Vector{Float64}(undef, batch_size(batch))
     for column in 1:batch_size(batch)
@@ -20,7 +20,7 @@ function _cpu_apply!(instruction::QMeasure, batch::BatchDensityMatrix;
         outcomes[column] = selected - 1
         probabilities[column] = distributions[selected, column]
         _collapse_batch_density!(batch, column, instruction.position, selected - 1,
-                                 probabilities[column], instruction.auto_reset)
+                                 weights[selected, column], instruction.auto_reset)
     end
     return outcomes, probabilities
 end
@@ -36,7 +36,7 @@ measure(batch::BatchDensityMatrix, position::Int; rng::Random.AbstractRNG=Random
 
 function _cpu_apply(instruction::QMeasure, batch::BatchDensityMatrix;
                rng::Random.AbstractRNG=Random.default_rng())
-    distributions = _batch_measurement_probabilities(batch, instruction.position)
+    distributions, weights = _batch_measurement_probabilities(batch, instruction.position)
     outcomes = Vector{Int}(undef, batch_size(batch))
     probabilities = Vector{Float64}(undef, batch_size(batch))
     dimension = 2^(nqubits(batch) - 1)
@@ -45,30 +45,28 @@ function _cpu_apply(instruction::QMeasure, batch::BatchDensityMatrix;
         selected = discrete_sample(rng, view(distributions, :, column))
         outcomes[column] = selected - 1
         probabilities[column] = distributions[selected, column]
-        indices = _batch_density_selected_indices(batch, instruction.position, selected - 1)
-        data[:, :, column] .= storage(batch)[indices, indices, column] ./ probabilities[column]
+        _copy_density_branch!(view(data, :, :, column), view(storage(batch), :, :, column),
+                              instruction.position, selected - 1, weights[selected, column])
     end
     return BatchDensityMatrix(data, nqubits(batch) - 1, batch_size(batch)), outcomes, probabilities
 end
 
-function _batch_measurement_probabilities(batch::BatchDensityMatrix, position::Int)
-    _check_measurement_position(position, nqubits(batch))
-    return probabilities(batch; qubits=(position,))
-end
-
-function _batch_density_selected_indices(batch::BatchDensityMatrix, position::Int, outcome::Int)
+function _copy_density_branch!(output, input, position::Int, outcome::Int, weight)
     bit = 1 << (position - 1)
-    return [index for index in axes(storage(batch), 1) if ((index - 1) & bit == 0 ? 0 : 1) == outcome]
+    offset = outcome * bit
+    @inbounds for j in axes(output, 2)
+        column = _measurement_pair_index(j - 1, bit) + offset
+        for i in axes(output, 1)
+            row = _measurement_pair_index(i - 1, bit) + offset
+            output[i, j] = input[row, column] / weight
+        end
+    end
+    return output
 end
 
 function _collapse_batch_density!(batch::BatchDensityMatrix, column::Int, position::Int,
                                   outcome::Int, probability::Real, auto_reset::Bool)
-    selected = _batch_density_selected_indices(batch, position, outcome)
-    block = storage(batch)[selected, selected, column] ./ probability
-    destination = auto_reset && outcome == 1 ? selected .- (1 << (position - 1)) : selected
-    sample = view(storage(batch), :, :, column)
-    fill!(sample, zero(eltype(batch)))
-    sample[destination, destination] .= block
+    _collapse_measurement!(view(storage(batch), :, :, column), position, outcome, probability, auto_reset)
     return batch
 end
 
@@ -112,23 +110,27 @@ function _cpu_apply(instruction::QSelect, batch::BatchDensityMatrix; keep::Bool=
     end
     dimension = 2^(nqubits(batch) - 1)
     data = Array{eltype(batch)}(undef, dimension, dimension, batch_size(batch))
-    indices = _batch_density_selected_indices(batch, instruction.position, instruction.state)
     for column in 1:batch_size(batch)
-        data[:, :, column] .= storage(batch)[indices, indices, column] ./ probabilities[column]
+        _copy_density_branch!(view(data, :, :, column), view(storage(batch), :, :, column),
+                              instruction.position, instruction.state, probabilities[column])
     end
     return BatchDensityMatrix(data, nqubits(batch) - 1, batch_size(batch)), probabilities
 end
 
 function _batch_postselection_probabilities(batch::BatchDensityMatrix, instruction::QSelect)
     _check_measurement_position(instruction.position, nqubits(batch))
-    diagonal = _batch_density_diagonal_probabilities(batch; normalized=false)
-    indices = _batch_density_selected_indices(batch, instruction.position, instruction.state)
+    data = storage(batch)
+    tolerance = _probability_tolerance(eltype(batch))
+    bit = 1 << (instruction.position - 1)
+    selected = instruction.state * bit
     probabilities = Vector{Float64}(undef, batch_size(batch))
     for column in 1:batch_size(batch)
-        probability = sum(view(diagonal, indices, column))
-        isfinite(probability) && probability > 0 ||
-            throw(DomainError(probability, "every sample must have positive finite post-selection probability"))
-        probabilities[column] = probability
+        probability = 0.0
+        for i in axes(data, 1)
+            weight = _checked_density_diagonal(data[i, i, column], tolerance)
+            ((i - 1) & bit) == selected && (probability += Float64(weight))
+        end
+        probabilities[column] = _checked_postselection_weight(probability)
     end
     return probabilities
 end

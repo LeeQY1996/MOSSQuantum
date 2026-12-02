@@ -2,7 +2,6 @@ function apply_serial!(x::Gate, batch::BatchStateVector)
     positions = ordered_positions(x)
     mat = ordered_mat(x)
     data = storage(batch)
-    nq = nqubits(batch)
     bs = batch_size(batch)
 
     # Simple loop over batch, applying gate to each state
@@ -22,8 +21,10 @@ If batch size is large, thread over batch.
 function apply_threaded!(x::Gate, batch::BatchStateVector)
     positions = ordered_positions(x)
     mat = ordered_mat(x)
+    dimension = 1 << length(positions)
+    size(mat) == (dimension, dimension) ||
+        throw(DimensionMismatch("ordered gate matrix dimensions must match its qubit count"))
     data = storage(batch)
-    nq = nqubits(batch)
     bs = batch_size(batch)
     state_size = size(data, 1)
 
@@ -32,22 +33,16 @@ function apply_threaded!(x::Gate, batch::BatchStateVector)
         return batch
     end
 
-    # Decision logic
     if bs == 1
-        # Single state, use existing threaded algorithm
         apply_threaded!(x, view(data, :, 1))
     elseif bs <= 4 && state_size >= 32
-        # Small batch, large states: use specialized batch algorithm
-        # For 1-3 qubit gates
-        if length(positions) <= 3
-            _apply_gate_batch_short!(positions, mat, data, nq, bs)
-        else
-            # For 4-5 qubit gates
-            _apply_gate_batch_long!(positions, mat, data, nq, bs)
+        for column in 1:bs
+            _apply_gate_threaded2!(positions, mat, view(data, :, column))
         end
     else
-        # Larger batch: thread over batch
-        _apply_gate_batch_threaded_over_batch!(positions, mat, data, nq, bs)
+        _run_batch_columns!(data, bs) do column
+            _apply_gate_batch_column!(positions, mat, view(data, :, column))
+        end
     end
     return batch
 end
@@ -59,13 +54,6 @@ function _apply_gate_batch_column!(positions, mat, state_vec)
         _apply_gate_threaded2!(positions, mat, state_vec)
     else
         _apply_gate_2!(positions, mat, state_vec)
-    end
-end
-
-function _apply_gate_batch_threaded_over_batch!(positions, mat, data, nq, bs)
-    _run_batch_columns!(data, bs) do i
-        state_vec = view(data, :, i)
-        _apply_gate_batch_column!(positions, mat, state_vec)
     end
 end
 

@@ -109,6 +109,16 @@ end
     @test_throws ArgumentError measure!(basis, 2)
 end
 
+@testset "Batch collapse normalizes a rounded pure state" begin
+    input = BatchStateVector(reshape(Float32[0, sqrt(1.0002)], 2, 1))
+    kept = copy(input)
+    @test measure!(kept, 1; rng=Xoshiro(8)) == ([1], [1.0])
+    @test storage(kept) ≈ reshape(Float32[1, 0], 2, 1) atol=4eps(Float32) rtol=0
+    removed, outcomes, probabilities = measure(input, 1; rng=Xoshiro(8))
+    @test (outcomes, probabilities) == ([1], [1.0])
+    @test storage(removed) ≈ ones(Float32, 1, 1) atol=4eps(Float32) rtol=0
+end
+
 @testset "Batch measurement removes one qubit" begin
     for n in (1, 4), position in 1:n
         original = rand_batch(MersenneTwister(9 + position), ComplexF64, n, 3)

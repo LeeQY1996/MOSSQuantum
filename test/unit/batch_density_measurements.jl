@@ -108,6 +108,38 @@ end
     @test size(sample(batch, 0)) == (0, 3, 4)
 end
 
+@testset "Batch density marginal uses only readout-sized storage" begin
+    state = BatchDensityMatrix(Float64, 8, 8)
+    qubits = [8, 2]
+    expected = repeat([1.0, 0.0, 0.0, 0.0], 1, 8)
+    @test probabilities(state; qubits) == expected
+    @test (@allocated probabilities(state; qubits)) < 4096
+end
+
+@testset "Batch collapse normalizes a rounded density matrix" begin
+    input = BatchDensityMatrix(reshape(Float32[0 0; 0 1.0002], 2, 2, 1))
+    kept = copy(input)
+    @test measure!(kept, 1; rng=Xoshiro(8)) == ([1], [1.0])
+    @test storage(kept) ≈ reshape(Float32[1 0; 0 0], 2, 2, 1) atol=4eps(Float32) rtol=0
+    removed, outcomes, probabilities = measure(input, 1; rng=Xoshiro(8))
+    @test (outcomes, probabilities) == ([1], [1.0])
+    @test storage(removed) ≈ ones(Float32, 1, 1, 1) atol=4eps(Float32) rtol=0
+end
+
+@testset "Density measurement skips a nonpositive branch trace" begin
+    data = Matrix(Diagonal(Float32[0.0001, 0.9999, -0.0002, 0]))
+    single = DensityMatrix(copy(data))
+    batch = BatchDensityMatrix(reshape(copy(data), 4, 4, 1))
+    @test measure!(single, 1; rng=Xoshiro(12753)) == (1, 1.0)
+    @test tr(single) ≈ 1 atol=4eps(Float32) rtol=0
+    kept = copy(batch)
+    @test measure!(kept, 1; rng=Xoshiro(12753)) == ([1], [1.0])
+    @test tr(kept) ≈ [1] atol=4eps(Float32) rtol=0
+    removed, outcomes, probabilities = measure(batch, 1; rng=Xoshiro(12753))
+    @test (outcomes, probabilities) == ([1], [1.0])
+    @test tr(removed) ≈ [1] atol=4eps(Float32) rtol=0
+end
+
 @testset "Independent density measurement and reset" begin
     for n in (1, 3), position in 1:n, auto_reset in (false, true)
         original = _test_mixed_batch(n, 4; seed=42 + position)
@@ -227,6 +259,23 @@ end
     @test size(storage(selected)) == (8, 8, 0)
     @test_throws ArgumentError measure!(BatchDensityMatrix(0, 2), 1)
     @test_throws ArgumentError post_select!(BatchDensityMatrix(0, 2), 1)
+end
+
+@testset "Density post-selection uses the raw branch trace" begin
+    offset = 1f0 / 8192
+    data = Matrix(Diagonal(Float32[0.5 + offset, 0.5, -offset, 0]))
+    state = BatchDensityMatrix(reshape(data, 4, 4, 1))
+    for keep in (true, false)
+        selected, weights = post_select(state, 1, 0; keep)
+        @test weights == [0.5]
+        @test tr(selected) == [1]
+    end
+
+    nonpositive = Matrix(Diagonal(Float32[offset, 1, -2offset, 0]))
+    batch = BatchDensityMatrix(cat(data, nonpositive; dims=3))
+    before = copy(storage(batch))
+    @test_throws DomainError post_select!(batch, 1, 0)
+    @test storage(batch) == before
 end
 
 @testset "Mixed batch simulation and recorded transitions" begin

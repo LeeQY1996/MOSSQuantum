@@ -5,6 +5,60 @@ import MOSSQuantum
 struct MalformedGate <: MOSSQuantum.Gate{1} end
 MOSSQuantum.positions(::MalformedGate) = (1,)
 MOSSQuantum.mat(::MalformedGate) = ones(3, 3)
+
+struct OrderedGate{N} <: MOSSQuantum.Gate{N}
+    public_positions::NTuple{N,Int}
+    canonical_positions::NTuple{N,Int}
+    matrix::Matrix{Float64}
+    canonical_matrix::Matrix{Float64}
+end
+MOSSQuantum.positions(gate::OrderedGate) = gate.public_positions
+MOSSQuantum.ordered_positions(gate::OrderedGate) = gate.canonical_positions
+MOSSQuantum.mat(gate::OrderedGate) = gate.matrix
+MOSSQuantum.ordered_mat(gate::OrderedGate) = gate.canonical_matrix
+end
+
+@testset "CPU gate ordering is validated before execution" begin
+    coefficient = [0.0 1.0; 1.0 0.0]
+    gate = BatchContractFixtures.OrderedGate((1,), (2,), coefficient, coefficient)
+    nested = QCircuit([XGate(1), QCircuit([gate])])
+    for state in (StateVector(2), DensityMatrix(2), BatchStateVector(2, 2),
+                  BatchDensityMatrix(2, 2), BatchStateVector(2, 0))
+        initial = copy(storage(state))
+        @test_throws ArgumentError apply!(gate, state)
+        @test storage(state) == initial
+        @test_throws ArgumentError apply!(nested, state)
+        @test storage(state) == initial
+        @test_throws ArgumentError simulate(nested, state)
+        @test storage(state) == initial
+    end
+    @test_throws ArgumentError execute(nested, StateVector(2); shots=0)
+    @test_throws ArgumentError expectation(gate, StateVector(2))
+    fusion_input = QCircuit([gate, HGate(2)])
+    @test_throws ArgumentError MOSSQuantum.Utilities.fuse_gates(fusion_input)
+    @test_throws ArgumentError MOSSQuantum.Utilities.fuse_gates(fusion_input, CPUBackend())
+
+    reference = QuantumGate((3, 1), Float64[1 0 0 0; 0 0 0 1; 0 0 1 0; 0 1 0 0])
+    matrix, ordered = mat(reference), ordered_mat(reference)
+    state = rand_batch(MersenneTwister(108), 3, 3)
+    for invalid_positions in ((3, 1), (1, 1))
+        invalid = BatchContractFixtures.OrderedGate((3, 1), invalid_positions, matrix, ordered)
+        initial = copy(storage(state))
+        @test_throws ArgumentError apply!(invalid, state)
+        @test storage(state) == initial
+    end
+    gate = BatchContractFixtures.OrderedGate((3, 1), (1, 3), matrix, ordered)
+    @test storage(apply!(gate, copy(state))) ≈ storage(apply!(reference, state))
+end
+
+@testset "Ordered gate matrices must fit empty and populated batches" begin
+    gate = BatchContractFixtures.OrderedGate((1,), (1,), [0.0 1.0; 1.0 0.0], zeros(2, 3))
+    for count in (0, 2)
+        state = BatchStateVector(2, count)
+        initial = copy(storage(state))
+        @test_throws DimensionMismatch apply!(gate, state)
+        @test storage(state) == initial
+    end
 end
 
 @testset "Pure-state batch shape, ownership, and input contracts" begin

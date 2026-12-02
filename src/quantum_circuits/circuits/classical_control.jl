@@ -6,7 +6,9 @@ struct ClassicalRegister
     values::Dict{Symbol,Int}
     physical::Dict{Symbol,Int}
 end
-function ClassicalRegister(values::AbstractDict=Dict{Symbol,Int}())
+ClassicalRegister() = ClassicalRegister(Dict{Symbol,Int}(), Dict{Symbol,Int}())
+
+function ClassicalRegister(values::AbstractDict)
     bits = Dict{Symbol,Int}()
     for (key,value) in values
         value isa Integer && value in (0,1) || throw(ArgumentError("classical values must be bits"))

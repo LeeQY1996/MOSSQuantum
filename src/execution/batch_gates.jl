@@ -1,9 +1,4 @@
 function _cpu_apply!(x::Gate, batch::BatchStateVector)
-    supports(CPUBackend(), x, batch) || throw(UnsupportedOperation(CPUBackend(), x, batch, :apply))
-    validate_positions(x, nqubits(batch))
-    register = Tuple(positions(x))
-    length(register) == nqubits(x) && length(unique(register)) == length(register) ||
-        throw(ArgumentError("gate positions must be distinct and match its qubit count"))
     dimension = 2^nqubits(x)
     size(mat(x)) == (dimension, dimension) ||
         throw(DimensionMismatch("gate matrix dimensions must match its qubit count"))

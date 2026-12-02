@@ -82,6 +82,33 @@ function _measurement_terms(observable::QubitsOperator)
             for (ops, coefficient) in observable.data[key])
 end
 
+function _pauli_half_sum(left::Float64, right::Float64)
+    total = left + right
+    # Sum first when finite to preserve values near the subnormal boundary.
+    return isfinite(total) ? 0.5 * total : 0.5 * left + 0.5 * right
+end
+
+_pauli_half_sum(left::ComplexF64, right::ComplexF64) =
+    ComplexF64(_pauli_half_sum(real(left), real(right)), _pauli_half_sum(imag(left), imag(right)))
+
+function _pauli_components(matrix)
+    size(matrix) == (2, 2) || throw(DimensionMismatch("measurement planning requires local 2×2 matrices"))
+    a, b = _measurement_number(matrix[1, 1]), _measurement_number(matrix[1, 2])
+    c, d = _measurement_number(matrix[2, 1]), _measurement_number(matrix[2, 2])
+    return (_pauli_half_sum(a, d), _pauli_half_sum(b, c),
+            -im * _pauli_half_sum(c, -b), _pauli_half_sum(a, -d))
+end
+
+function _single_pauli_axis(components)
+    axis = 0
+    for i in eachindex(components)
+        iszero(components[i]) && continue
+        axis == 0 || return nothing
+        axis = i
+    end
+    return axis
+end
+
 function _measurement_pauli_expansion(observable, max_terms::Int)
     combined = Dict{Tuple,ComplexF64}()
     required_qubits = 0
@@ -91,27 +118,39 @@ function _measurement_pauli_expansion(observable, max_terms::Int)
         all(p -> p > 0, pos) || throw(ArgumentError("operator positions must be positive"))
         length(unique(pos)) == length(pos) || throw(ArgumentError("operator positions must be distinct"))
         isempty(pos) || (required_qubits = max(required_qubits, maximum(pos)))
-        expansion = Dict{Tuple,ComplexF64}(() => _measurement_number(coeff(term)))
+        coefficient = _measurement_number(coeff(term))
+        prefix = Tuple{Int,Int}[]
+        expansion = nothing
         for index in sortperm(pos)
-            matrix = ops[index]
-            size(matrix) == (2, 2) || throw(DimensionMismatch("measurement planning requires local 2×2 matrices"))
-            a, b = _measurement_number(matrix[1, 1]), _measurement_number(matrix[1, 2])
-            c, d = _measurement_number(matrix[2, 1]), _measurement_number(matrix[2, 2])
-            components = ((a + d) / 2, (b + c) / 2, (c - b) / (2im), (a - d) / 2)
+            components = _pauli_components(ops[index])
+            if isnothing(expansion)
+                iszero(coefficient) && continue
+                axis = _single_pauli_axis(components)
+                if !isnothing(axis)
+                    coefficient = axis == 0 ? zero(coefficient) : coefficient * components[axis]
+                    isfinite(coefficient) || throw(ArgumentError("Pauli expansion overflowed Float64"))
+                    axis > 1 && push!(prefix, (pos[index], axis - 1))
+                    continue
+                end
+                # A mixed local matrix is the first point where the term expands into several words.
+                expansion = Dict{Tuple,ComplexF64}(Tuple(prefix) => coefficient)
+            end
             next = Dict{Tuple,ComplexF64}()
-            for (word, coefficient) in expansion, axis in 0:3
+            for (word, weight) in expansion, axis in 0:3
                 component = components[axis + 1]
                 iszero(component) && continue
                 key = axis == 0 ? word : (word..., (pos[index], axis))
-                value = coefficient * component
+                value = weight * component
                 isfinite(value) || throw(ArgumentError("Pauli expansion overflowed Float64"))
                 iszero(value) && continue
                 next[key] = value
-                length(next) <= max_terms || throw(ArgumentError("Pauli expansion exceeds max_terms=$max_terms; increase the explicit limit or provide a smaller observable"))
+                length(next) <= max_terms ||
+                    throw(ArgumentError("Pauli expansion exceeds max_terms=$max_terms; increase the explicit limit or provide a smaller observable"))
             end
             expansion = next
         end
-        for (word, coefficient) in expansion
+        weighted_words = isnothing(expansion) ? (Tuple(prefix) => coefficient,) : expansion
+        for (word, coefficient) in weighted_words
             value = get(combined, word, zero(ComplexF64)) + coefficient
             isfinite(value) || throw(ArgumentError("combined Pauli coefficients overflowed Float64"))
             if iszero(value)
@@ -119,7 +158,8 @@ function _measurement_pauli_expansion(observable, max_terms::Int)
             else
                 combined[word] = value
             end
-            length(combined) <= max_terms || throw(ArgumentError("Pauli expansion exceeds max_terms=$max_terms; increase the explicit limit or provide a smaller observable"))
+            length(combined) <= max_terms ||
+                throw(ArgumentError("Pauli expansion exceeds max_terms=$max_terms; increase the explicit limit or provide a smaller observable"))
         end
     end
     return combined, required_qubits
@@ -127,6 +167,27 @@ end
 
 function _measurement_compatible(basis::Dict{Int,Symbol}, term::PauliMeasurementTerm)
     return all(get(basis, position, axis) == axis for (position, axis) in zip(term.positions, term.bases))
+end
+
+_same_pauli_support(left, right) = false
+function _same_pauli_support(left::NTuple{N,Tuple{Int,Int}}, right::NTuple{N,Tuple{Int,Int}}) where {N}
+    for i in 1:N
+        left[i][1] == right[i][1] || return false
+    end
+    return true
+end
+
+function _all_pauli_words_share_support(words)
+    reference = nothing
+    for word in words
+        isempty(word) && continue
+        if isnothing(reference)
+            reference = word
+        else
+            _same_pauli_support(word, reference) || return false
+        end
+    end
+    return true
 end
 
 """
@@ -153,9 +214,12 @@ function measurement_plan(observable::Union{QubitsTerm,QubitsOperator};
     !(max_terms isa Bool) && 1 <= max_terms <= typemax(Int) ||
         throw(ArgumentError("max_terms must be a positive Int-sized integer"))
     words, required_qubits = _measurement_pauli_expansion(observable, Int(max_terms))
+    # Distinct words with identical support conflict on at least one shared site.
+    can_group = grouping === :qwc && !_all_pauli_words_share_support(keys(words))
     constant = 0.0
     grouped_terms = Vector{PauliMeasurementTerm}[]
     group_bases = Dict{Int,Symbol}[]
+    groups = MeasurementGroup[]
     for word in sort!(collect(keys(words)))
         coefficient = words[word]
         abs(coefficient) <= atol && continue
@@ -167,7 +231,11 @@ function measurement_plan(observable::Union{QubitsTerm,QubitsOperator};
         end
         term = PauliMeasurementTerm(Int[p for (p, _) in word],
                                     Symbol[_MEASUREMENT_BASES[a] for (_, a) in word], value)
-        index = grouping == :qwc ? findfirst(b -> _measurement_compatible(b, term), group_bases) : nothing
+        if !can_group
+            push!(groups, MeasurementGroup(copy(term.positions), copy(term.bases), [term]))
+            continue
+        end
+        index = findfirst(b -> _measurement_compatible(b, term), group_bases)
         if isnothing(index)
             push!(grouped_terms, PauliMeasurementTerm[])
             push!(group_bases, Dict{Int,Symbol}())
@@ -178,7 +246,6 @@ function measurement_plan(observable::Union{QubitsTerm,QubitsOperator};
             group_bases[index][position] = axis
         end
     end
-    groups = MeasurementGroup[]
     for (basis, terms) in zip(group_bases, grouped_terms)
         qubits = sort!(collect(keys(basis)))
         push!(groups, MeasurementGroup(qubits, Symbol[basis[q] for q in qubits], terms))
@@ -210,13 +277,14 @@ function _measurement_rotation(group::MeasurementGroup)
 end
 
 _group_estimate(group::MeasurementGroup, draws::AbstractMatrix{<:Integer}) =
-    _group_estimate_chunks(group, (draws,))
+    _group_estimate_chunks(group, (draws,), size(draws, 1))
 
-function _group_estimate_chunks(group::MeasurementGroup, chunks)
+function _group_estimate_chunks(group::MeasurementGroup, chunks, shots)
+    shots >= 2 || throw(ArgumentError("at least two draws are required to estimate variance"))
     indices = Dict(position => index for (index, position) in enumerate(group.qubits))
     supports = [[indices[position] for position in term.positions] for term in group.terms]
     count = 0
-    mean, m2 = 0.0, 0.0
+    mean, m2, scaled_variance = 0.0, 0.0, 0.0
     for draws in chunks
         size(draws, 2) == length(group.qubits) || throw(DimensionMismatch("draw columns must match group qubits"))
         for shot in axes(draws, 1)
@@ -234,11 +302,18 @@ function _group_estimate_chunks(group::MeasurementGroup, chunks)
             count += 1
             delta = energy - mean
             mean += delta / count
-            m2 += delta * (energy - mean)
+            residual = energy - mean
+            next_m2 = m2 + delta * residual
+            if isfinite(next_m2)
+                m2 = next_m2
+            else
+                # A sample-normalized contribution can fit when the running sum cannot.
+                scaled_variance += (delta / (shots - 1)) * residual
+            end
         end
     end
-    count >= 2 || throw(ArgumentError("at least two draws are required to estimate variance"))
-    variance = max(0.0, m2 / (count - 1))
+    count == shots || throw(DimensionMismatch("draw count must match the shot budget"))
+    variance = max(0.0, m2 / (shots - 1) + scaled_variance)
     isfinite(mean) && isfinite(variance) || throw(ArgumentError("measurement statistics overflowed Float64"))
     return GroupEstimate(group, count, mean, variance)
 end

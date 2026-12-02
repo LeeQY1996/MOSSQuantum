@@ -18,6 +18,7 @@ a circuit for reuse. Expand gate-matched noise on the original circuit first.
 """
 function fuse_gates(circuit::QCircuit; max_qubits::Int=5)
     _check_fusion_width(max_qubits)
+    _check_cpu_gate_positions(circuit)
     return _fuse_gates!(QCircuit(), circuit, max_qubits, _ -> true)
 end
 

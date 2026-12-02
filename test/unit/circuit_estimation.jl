@@ -48,3 +48,55 @@ using Test, Random, MOSSQuantum
     @test isempty(estimate(z, QCircuit(), BatchStateVector(1, 0); shots=2))
     @test_throws ArgumentError estimate(z, QCircuit(), BatchStateVector(1, 0); shots=1)
 end
+
+@testset "Finite-shot estimation with large Pauli coefficients" begin
+    initial = StateVector(1)
+    circuit = QCircuit()
+    z = QubitsTerm(1 => "Z")
+    identity_error = ReadoutError(1; p0_to_1=0.0, p1_to_0=0.0)
+    fixed = estimate(1e200 * z, circuit, initial; shots=100,
+        readout=[identity_error], rng=Xoshiro(2))
+    @test fixed.value == 1e200
+    @test only(fixed.groups).sample_variance == fixed.variance == 0.0
+
+    readout = [ReadoutError(1; p0_to_1=0.01, p1_to_0=0.0)]
+    shots = 256
+    seed = 8
+    counts = execute(circuit, initial; shots, readout, result=:counts, rng=Xoshiro(seed)).counts
+    zero_weight = counts["0"]
+    one_weight = counts["1"]
+    coefficient = 3e154
+    noisy = estimate(coefficient * z, circuit, initial; shots, readout, rng=Xoshiro(seed))
+    expected = abs2(coefficient * (2 * sqrt((zero_weight / shots) * (one_weight / (shots - 1)))))
+    @test isfinite(expected) && expected > 0
+    @test noisy.value ≈ coefficient * ((zero_weight - one_weight) / shots)
+    @test only(noisy.groups).sample_variance ≈ expected
+    @test noisy.variance ≈ expected / shots
+
+    biased = StateVector(sqrt.([0.99, 0.01]))
+    counts = execute(circuit, biased; shots, result=:counts, rng=Xoshiro(seed)).counts
+    zero_weight, one_weight = counts["0"], counts["1"]
+    expected = abs2(coefficient * (2 * sqrt((zero_weight / shots) * (one_weight / (shots - 1)))))
+    direct = estimate(coefficient * z, biased; shots, rng=Xoshiro(seed))
+    plan = prepare_estimation(circuit, coefficient * z, biased)
+    streamed = estimate(plan; shots, chunk_size=13, rng=Xoshiro(seed))
+    @test isfinite(expected) && expected > 0
+    @test direct.value ≈ coefficient * ((zero_weight - one_weight) / shots)
+    @test only(direct.groups).sample_variance ≈ expected
+    @test direct.variance ≈ expected / shots
+    @test streamed.value == direct.value
+    @test streamed.variance == direct.variance
+end
+
+@testset "Histogram variance retains subnormal values" begin
+    nqubits = 8
+    coefficient = 2e-162
+    observable = sum(coefficient * QubitsTerm(q => "Z") for q in 1:nqubits)
+    group = only(measurement_plan(observable).groups)
+    counts = Dict{String,Int}(last(bitstring(outcome), nqubits) => 100
+                             for outcome in 0:((1 << nqubits) - 1))
+    shots = sum(values(counts))
+    expected = Float64(nqubits * BigFloat(coefficient)^2 * shots / (shots - 1))
+    @test expected > 0
+    @test MOSSQuantum._group_estimate(group, counts).sample_variance == expected
+end

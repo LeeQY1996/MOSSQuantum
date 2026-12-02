@@ -84,7 +84,8 @@ Base.copy(x::DensityMatrix) = DensityMatrix(x; copy=true)
 
 
 Base.cat(v::DensityMatrix) = v
-function Base.cat(v::DensityMatrix...)
+function Base.cat(first::DensityMatrix, second::DensityMatrix, rest::DensityMatrix...)
+    v = (first, second, rest...)
     for state in v
         _require_cpu_storage(state, cat)
     end
@@ -109,22 +110,54 @@ LinearAlgebra.normalize(x::DensityMatrix) = normalize!(copy(x))
 LinearAlgebra.ishermitian(x::DensityMatrix) = ishermitian(storage(x))
 LinearAlgebra.isposdef(x::DensityMatrix) = isposdef(storage(x))
 
-function _fidelity_psd_sqrt(matrix::AbstractMatrix)
-    values, vectors = eigen(Hermitian(matrix))
+function _fidelity_spectral_tolerance(values)
+    all(isfinite, values) || throw(ArgumentError("density matrix eigenvalues must be finite"))
     tolerance = length(values) * eps(eltype(values)) * maximum(abs, values)
     minimum(values) >= -tolerance || throw(DomainError(minimum(values), "density matrix must be positive semidefinite."))
-    # Rank-deficient states can acquire eigenvalues of either sign from rounding.
-    roots = map(value -> value > tolerance ? sqrt(value) : zero(value), values)
-    return vectors * Diagonal(roots) * vectors'
+    return tolerance
 end
+
+function _fidelity_psd_factor(matrix::AbstractMatrix)
+    if isdiag(matrix)
+        # Diagonal populations are already eigenvalues and have no eigensolver roundoff.
+        values = float.(real.(diag(matrix)))
+        eltype(values) === Float16 && (values = Float32.(values))
+        _fidelity_spectral_tolerance(values)
+        return Diagonal(map(value -> sqrt(max(value, zero(value))), values))
+    end
+    hermitian = Hermitian(matrix)
+    roots, vectors = eigen(hermitian)
+    cutoff = _fidelity_spectral_tolerance(roots)
+    for (i, value) in enumerate(roots)
+        # Verify borderline positive values before the square root amplifies their error.
+        if cutoff < value <= 2cutoff
+            vector = view(vectors, :, i)
+            value = real(dot(vector, hermitian, vector))
+        end
+        roots[i] = value > cutoff ? sqrt(value) : zero(value)
+    end
+    start = something(findfirst(!iszero, roots), length(roots) + 1)
+    retained = start:length(roots)
+    factor = view(vectors, :, retained)
+    factor .*= transpose(view(roots, retained))
+    return factor
+end
+
+function _fidelity_factor_overlap(x, y)
+    overlap = x' * y
+    values = applicable(svdvals!, overlap) ? svdvals!(overlap) : svdvals(overlap)
+    return sum(values)^2
+end
+
+_fidelity_factor_overlap(x::Diagonal, y::Diagonal) = abs2(dot(x.diag, y.diag))
 
 function fidelity(x::DensityMatrix, y::DensityMatrix)
     _require_cpu_storage(x, fidelity)
     _require_cpu_storage(y, fidelity)
     nqubits(x) == nqubits(y) || throw(DimensionMismatch("states must have the same number of qubits."))
-    # The trace norm gives Uhlmann fidelity for noncommuting states as well.
-    product = _fidelity_psd_sqrt(storage(x)) * _fidelity_psd_sqrt(storage(y))
-    return sum(svdvals(product))^2
+    # If X = A*A' and Y = B*B', A'*B has the singular values needed for fidelity.
+    return _fidelity_factor_overlap(_fidelity_psd_factor(storage(x)),
+                                    _fidelity_psd_factor(storage(y)))
 end
 fidelity(x::DensityMatrix, y::StateVector) = real(dot(storage(y), storage(x), storage(y)))
 fidelity(x::StateVector, y::DensityMatrix) = fidelity(y, x)

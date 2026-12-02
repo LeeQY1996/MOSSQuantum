@@ -17,6 +17,12 @@ function embed_gate(n, positions, local_matrix)
     end
     return full
 end
+
+function cnot_permutation(n, control, target)
+    flip = 1 << (target - 1)
+    return [1 + (isodd(basis >> (control - 1)) ? basis ⊻ flip : basis)
+            for basis in 0:(1 << n)-1]
+end
 end
 
 @testset "Bounded CPU scheduling" begin
@@ -78,6 +84,53 @@ end
             error
         end
         @test caught === failure
+    end
+
+    @testset "Partition boundaries at the Int limit" begin
+        total = typemax(Int)
+        chunks = Channel{Tuple{Int,Int}}(available)
+        run(total, 4, (first, last) -> put!(chunks, (first, last)); min_work=1)
+        close(chunks)
+        parts = min(4, available)
+        boundaries = [Int(div(big(total) * k, parts)) for k in 0:parts]
+        expected = [(boundaries[k], boundaries[k + 1] - 1) for k in 1:parts]
+        @test sort!(collect(chunks)) == expected
+    end
+
+    @testset "Reductions honor the work grain and nested task budget" begin
+        reduce_partitions = MOSSQuantum.parallel_sum
+        grain = MOSSQuantum.MIN_SIZE
+        caller = current_task()
+        events = Channel{Tuple{Int,Int,Task}}(16)
+        function reduce_and_record(first, last)
+            put!(events, (first, last, current_task()))
+            return last - first + 1
+        end
+        @test reduce_partitions(Int, grain, 16, reduce_and_record) == grain
+        close(events)
+        @test collect(events) == [(0, grain - 1, caller)]
+
+        total = 3grain + 7
+        for T in (Float64, ComplexF64, BigFloat, Complex{BigFloat})
+            result = reduce_partitions(T, total, 16, (first, last) -> T(last - first + 1))
+            @test result isa T
+            @test result == T(total)
+        end
+        @test_throws ArgumentError reduce_partitions(Int, -1, 4, (first, last) -> 0)
+        @test_throws ArgumentError reduce_partitions(Int, grain, 0, (first, last) -> 0)
+
+        nested_events = Channel{Bool}(16)
+        function outer_reduction(first, last)
+            owner = current_task()
+            reduce_partitions(Int, 2grain, 4, (lo, hi) -> begin
+                put!(nested_events, current_task() === owner && lo == 0 && hi == 2grain - 1)
+                return hi - lo + 1
+            end)
+            return last - first + 1
+        end
+        @test reduce_partitions(Int, 4grain, 4, outer_reduction) == 4grain
+        close(nested_events)
+        @test collect(nested_events) == fill(true, min(available, 4))
     end
 
     @testset "Spawn callers and nested calls retain a bounded task set" begin
@@ -178,6 +231,46 @@ end
         @test storage(batch) === owner
         @test storage(batch) ≈ full * data atol=1e-12 rtol=1e-12
     end
+end
+
+@testset "CNOT permutations preserve borrowed batch storage" begin
+    rng = MersenneTwister(7263)
+    permutation = ParallelSchedulingFixtures.cnot_permutation
+    for (n, count) in ((2, 0), (2, 1), (5, 2), (5, 5), (17, 3)),
+        (control, target) in ((1, n), (n, 1))
+        backing = randn(rng, ComplexF32, 1 << n, count + 2)
+        data = view(backing, :, 2:(count + 1))
+        outside = backing[:, [1, count + 2]]
+        expected = data[permutation(n, control, target), :]
+        batch = BatchStateVector(data; preserve_storage=true)
+        @test apply!(CNOTGate(control, target), batch) === batch
+        @test storage(batch) === data
+        @test data == expected
+        @test backing[:, [1, count + 2]] == outside
+    end
+
+    for (n, count) in ((2, 0), (2, 1), (8, 3)), (control, target) in ((1, n), (n, 1))
+        dimension = 1 << n
+        backing = randn(rng, ComplexF32, dimension, dimension, count + 2)
+        data = view(backing, :, :, 2:(count + 1))
+        outside = backing[:, :, [1, count + 2]]
+        perm = permutation(n, control, target)
+        expected = data[perm, perm, :]
+        batch = BatchDensityMatrix(data; preserve_storage=true)
+        gate = CNOTGate(control, target)
+        @test apply!(gate, batch) === batch
+        @test storage(batch) === data
+        @test data == expected
+        @test backing[:, :, [1, count + 2]] == outside
+
+        matrix = copy(backing[:, :, 1])
+        expected_single = matrix[perm, perm]
+        single = DensityMatrix(matrix)
+        @test apply!(gate, single) === single
+        @test matrix == expected_single
+    end
+
+    @test eltype(apply!(CNOTGate(1, 2), BatchDensityMatrix(Int, 2, 1))) === Float64
 end
 
 @testset "Many small batch states share a bounded outer task set" begin

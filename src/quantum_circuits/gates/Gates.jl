@@ -32,7 +32,10 @@ const sqrtY = [im -im; im im]/sqrt(2*im)
 
 const T = [1. 0.; 0. exp(im*pi/4)]
 
-R(k::Int) = [1 0; 0 exp(pi*im/(2^(k-1)))]
+function R(k::Int)
+    k > 0 || throw(DomainError(k, "phase rotation index must be positive"))
+    return PHASE(ldexp(Float64(pi), 1 - k))
+end
 
 Rx(θ::Number) = (theta = θ/2;  [cos(theta) -im*sin(theta); -im*sin(theta) cos(theta)])
 

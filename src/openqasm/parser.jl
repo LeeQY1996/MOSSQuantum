@@ -3,32 +3,48 @@ const reserved = Set(split("OPENQASM include defcalgrammar def defcal gate exter
 const token_pattern = r"""\s+|//[^\r\n]*|/\*[\s\S]*?\*/|"(?:[^"\r\n]*)"|[\p{L}_][\p{L}_0-9]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|->|==|."""
 
 mutable struct Parser
-    tokens::Vector{Tuple{String,Int}}
-    index::Int
+    source::String
+    offset::Int
+    token::SubString{String}
+    line::Int
     program::OpenQASMProgram
     stdgates::Bool
     gates::Dict{String,Tuple}
+    qregs_by_name::Dict{String,Register}
+    cregs_by_name::Dict{String,Register}
 end
 
 function Parser(source)
-    line = 1
-    tokens = Tuple{String,Int}[]
-    for m in eachmatch(token_pattern, source)
-        s = m.match
-        if !isspace(first(s)) && !startswith(s,"//") && !startswith(s,"/*")
-            push!(tokens, (s, line))
-        end
-        line += count(==('\n'), s)
-    end
-    push!(tokens, ("", line))
-    return Parser(tokens, 1, OpenQASMProgram(QCircuit(), Register[], Register[]), false, Dict{String,Tuple}())
+    parser = Parser(String(source), 1, SubString(""), 1,
+                    OpenQASMProgram(QCircuit(), Register[], Register[]), false,
+                    Dict{String,Tuple}(), Dict{String,Register}(), Dict{String,Register}())
+    return advance!(parser)
 end
-peek(p) = p.tokens[p.index][1]
-fail(p, message) = throw(ArgumentError("OpenQASM line $(p.tokens[p.index][2]): $message"))
+
+function advance!(p::Parser)
+    while true
+        matched = match(token_pattern, p.source, p.offset)
+        if isnothing(matched)
+            p.token = SubString("")
+            return p
+        end
+        token = matched.match
+        p.offset = matched.offset + ncodeunits(token)
+        # Only whitespace and comments can span lines in this lexer.
+        if isspace(first(token)) || startswith(token, "//") || startswith(token, "/*")
+            p.line += count(==('\n'), token)
+        else
+            p.token = token
+            return p
+        end
+    end
+end
+peek(p) = p.token
+fail(p, message) = throw(ArgumentError("OpenQASM line $(p.line): $message"))
 function take!(p::Parser)
     value = peek(p)
     isempty(value) && fail(p, "unexpected end of input")
-    p.index += 1
+    advance!(p)
     return value
 end
 function accept!(p, value)
@@ -90,19 +106,19 @@ end
 function name!(p)
     s = peek(p)
     occursin(identifier, s) && !(s in reserved) || fail(p, "invalid identifier '$s'")
-    return take!(p)
+    return String(take!(p))
 end
 
 function fresh_name!(p)
     name = name!(p)
-    any(r -> r.name == name, Iterators.flatten((p.program.cregs,p.program.qregs))) &&
+    (haskey(p.qregs_by_name, name) || haskey(p.cregs_by_name, name)) &&
         fail(p, "duplicate identifier '$name'")
     (haskey(p.gates, name) || (p.stdgates && haskey(standard, name))) &&
         fail(p, "'$name' already names a gate")
     return name
 end
 
-function declaration!(p, regs)
+function declaration!(p, regs, regs_by_name)
     scalar = !accept!(p, "[")
     width = scalar ? 1 : integer!(p)
     scalar || expect!(p, "]")
@@ -110,16 +126,17 @@ function declaration!(p, regs)
     name = fresh_name!(p)
     offset = isempty(regs) ? 0 : last(regs).first - 1 + last(regs).width
     width <= typemax(Int) - offset || fail(p, "register layout exceeds integer range")
-    push!(regs, Register(name, width, scalar, offset + 1))
-    return last(regs)
+    register = Register(name, width, scalar, offset + 1)
+    push!(regs, register)
+    regs_by_name[name] = register
+    return register
 end
 
-function operand!(p, regs)
+function operand!(p, regs_by_name)
     name = peek(p)
-    index = findfirst(r -> r.name == name, regs)
-    isnothing(index) && fail(p, "unknown register '$name' in this operand")
+    r = get(regs_by_name, name, nothing)
+    isnothing(r) && fail(p, "unknown register '$name' in this operand")
     take!(p)
-    r = regs[index]
     if accept!(p, "[")
         r.scalar && fail(p, "scalar '$name' cannot be indexed")
         i = integer!(p)
@@ -164,15 +181,20 @@ function call_head!(p, params)
         expect!(p, ")")
         expressions
     else
-        []
+        ()
     end
     length(angles) == na || fail(p, "'$name' expects $na angle(s)")
     return (; name, nq, build, angles, inverse)
 end
 
-function build_call(call, qs, bindings, phase_wire)
-    angles = [Float64(angle_value(a, bindings)) for a in call.angles]
+function call_angles(call, bindings)
+    isempty(call.angles) && return ()
+    angles = Float64[angle_value(a, bindings) for a in call.angles]
     all(isfinite, angles) || throw(ArgumentError("OpenQASM angle exceeds finite range"))
+    return angles
+end
+
+function build_call(call, qs, angles, phase_wire)
     if call.name == "gphase"
         phase_wire > 0 || throw(ArgumentError("gphase requires a declared qubit"))
         op = QuantumGate(phase_wire, cis(only(angles)) * I₂)
@@ -212,11 +234,12 @@ function gate_definition!(p)
         push!(body, (call, indices))
     end
     nq = length(wires)
+    parameters = Symbol.(params)
     function build(args...)
-        bindings = Dict(zip(Symbol.(params), args[nq+1:end]))
+        bindings = isempty(parameters) ? () : Dict(zip(parameters, args[nq+1:end]))
         circuit = QCircuit()
         for (call, indices) in body
-            push!(circuit, build_call(call, [args[i] for i in indices], bindings, first(args)))
+            push!(circuit, build_call(call, [args[i] for i in indices], call_angles(call, bindings), first(args)))
         end
         return circuit
     end
@@ -226,17 +249,27 @@ end
 function gate!(p, circuit)
     call = call_head!(p, ())
     if call.nq == 0
-        push!(circuit, build_call(call, (), (), isempty(p.program.qregs) ? 0 : 1))
+        push!(circuit, build_call(call, (), call_angles(call, ()), isempty(p.program.qregs) ? 0 : 1))
         return
     end
-    args = list!(() -> operand!(p, p.program.qregs), p)
+    args = list!(() -> operand!(p, p.qregs_by_name), p)
     length(args) == call.nq || fail(p, "'$(call.name)' expects $(call.nq) quantum operand(s)")
-    widths = unique(length(a.indices) for a in args if !a.scalar)
-    length(widths) <= 1 || fail(p, "broadcast register widths differ")
-    for i in 1:(isempty(widths) ? 1 : only(widths))
-        qs = map(a -> qpos(a,i), args)
+    width = nothing
+    for arg in args
+        arg.scalar && continue
+        count = length(arg.indices)
+        isnothing(width) || width == count || fail(p, "broadcast register widths differ")
+        width = count
+    end
+    angles = nothing
+    qs = Vector{Int}(undef, length(args))
+    for i in 1:something(width, 1)
+        for j in eachindex(args)
+            qs[j] = qpos(args[j], i)
+        end
         allunique(qs) || fail(p, "a gate cannot use a qubit twice")
-        push!(circuit, build_call(call, qs, (), first(qs)))
+        isnothing(angles) && (angles = call_angles(call, ()))
+        push!(circuit, build_call(call, qs, angles, first(qs)))
     end
 end
 
@@ -264,10 +297,10 @@ function branch!(p)
 end
 
 function statement!(p, circuit; global_scope=false)
-    qregs, cregs = p.program.qregs, p.program.cregs
+    qregs, cregs = p.qregs_by_name, p.cregs_by_name
     if global_scope && accept!(p, "include")
         expect!(p, "\"stdgates.inc\"")
-        any(r -> haskey(standard, r.name), Iterators.flatten((qregs,cregs))) &&
+        any(name -> haskey(standard, name), Iterators.flatten((keys(qregs), keys(cregs)))) &&
             fail(p, "standard gate name already declared")
         any(k -> haskey(standard, k), keys(p.gates)) && fail(p, "standard gate already defined")
         p.stdgates = true
@@ -275,9 +308,9 @@ function statement!(p, circuit; global_scope=false)
         gate_definition!(p)
         return
     elseif global_scope && accept!(p, "qubit")
-        declaration!(p, qregs)
+        declaration!(p, p.program.qregs, qregs)
     elseif global_scope && accept!(p, "bit")
-        r = declaration!(p, cregs)
+        r = declaration!(p, p.program.cregs, cregs)
         if accept!(p, "=")
             expect!(p, "measure")
             measure!(p, circuit, operand!(p,qregs), (reg=r, indices=1:r.width, scalar=r.scalar))
@@ -286,7 +319,7 @@ function statement!(p, circuit; global_scope=false)
         src = operand!(p, qregs)
         dest = accept!(p, "->") ? operand!(p, cregs) : nothing
         measure!(p, circuit, src, dest)
-    elseif any(r -> r.name == peek(p), cregs)
+    elseif haskey(cregs, peek(p))
         dest = operand!(p, cregs)
         expect!(p, "=")
         expect!(p, "measure")

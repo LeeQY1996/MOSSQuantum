@@ -208,52 +208,67 @@ function _reported_outcome(position, actual, errors, rng)
     return actual
 end
 
-"""Classical readout distribution; ideal `probabilities` retains its existing meaning."""
-function readout_probabilities(state::AbstractQuantumState, errors; qubits=1:nqubits(state), backend=MOSSQuantum.backend(state))
+function _readout_probability_inputs(state, errors, qubits)
     errors = errors isa ReadoutError ? [errors] : collect(errors)
-    indices = _readout_qubits(state,qubits)
-    expanded = _readout_register(errors,indices,nqubits(state))
-    p = probabilities(backend,state; qubits=expanded)
-    p isa AbstractVector{<:Real} || throw(ArgumentError("readout requires a real probability vector"))
-    Base.require_one_based_indexing(p)
-    length(p) == 2^length(expanded) || throw(DimensionMismatch("readout probability count must match qubits"))
-    tolerance = _probability_tolerance(eltype(p))
-    p = Float64[p...]
-    _normalize_probabilities!(p,tolerance)
-    for error in errors
-        error.scope in (:terminal,:all) || continue
-        columns = [findfirst(==(q),expanded) for q in error.qubits]
-        any(isnothing,columns) && continue
-        out = zeros(Float64,length(p))
-        for basis in 0:length(p)-1
-            actual = sum(((basis >> (c-1)) & 1) << (j-1) for (j,c) in enumerate(columns))
-            for reported in 0:2^length(columns)-1
-                target = basis
-                for (j,c) in enumerate(columns)
-                    target = (target & ~(1 << (c-1))) | (((reported >> (j-1)) & 1) << (c-1))
-                end
-                out[target+1] += p[basis+1]*error.probabilities[actual+1,reported+1]
-            end
-        end
-        p = out
-    end
-    out = zeros(Float64,2^length(indices))
-    mask = length(out)-1
-    for basis in 0:length(p)-1
-        out[(basis & mask)+1] += p[basis+1]
-    end
-    return out
+    indices = _readout_qubits(state, qubits)
+    expanded = _readout_register(errors, indices, nqubits(state))
+    return errors, indices, expanded
 end
 
-function readout_probabilities(state::Union{BatchStateVector,BatchDensityMatrix},errors;
-                               qubits=1:nqubits(state),backend=MOSSQuantum.backend(state))
-    errors = errors isa ReadoutError ? [errors] : collect(errors)
-    indices = _readout_qubits(state,qubits)
-    expanded = _readout_register(errors,indices,nqubits(state))
-    probabilities(backend,state;qubits=expanded)
-    output = Matrix{Float64}(undef,2^length(indices),batch_size(state))
-    for b in 1:batch_size(state)
-        output[:,b] .= readout_probabilities(_shot_member(state,b),errors;qubits=indices,backend=backend)
+function _reported_probabilities(weights, errors, indices, expanded)
+    tolerance = _probability_tolerance(eltype(weights))
+    p = Matrix{Float64}(weights)
+    for member in axes(p, 2)
+        _normalize_probabilities!(view(p, :, member), tolerance)
+    end
+    scratch = nothing
+    for error in errors
+        error.scope in (:terminal, :all) || continue
+        columns = [something(findfirst(==(q), expanded), 0) for q in error.qubits]
+        any(iszero, columns) && continue
+        placements = [sum(((outcome >> (j-1)) & 1) << (column-1) for (j, column) in enumerate(columns))
+                      for outcome in 0:(size(error.probabilities, 2)-1)]
+        outside_mask = ~last(placements)
+        scratch = isnothing(scratch) ? zeros(size(p)) : fill!(scratch, 0)
+        for member in axes(p, 2), basis in 0:(size(p, 1)-1)
+            weight = p[basis+1, member]
+            iszero(weight) && continue
+            actual = _readout_index(basis, columns)
+            outside = basis & outside_mask
+            for reported in eachindex(placements)
+                target = outside | placements[reported]
+                scratch[target+1, member] += weight * error.probabilities[actual, reported]
+            end
+        end
+        p, scratch = scratch, p
+    end
+    length(indices) == length(expanded) && return p
+    output = zeros(2^length(indices), size(p, 2))
+    mask = size(output, 1) - 1
+    for member in axes(p, 2), basis in 0:(size(p, 1)-1)
+        output[(basis & mask)+1, member] += p[basis+1, member]
     end
     return output
+end
+
+"""Apply classical readout errors to the ideal terminal distribution."""
+function readout_probabilities(state::AbstractQuantumState, errors;
+                               qubits=1:nqubits(state), backend=MOSSQuantum.backend(state))
+    errors, indices, expanded = _readout_probability_inputs(state, errors, qubits)
+    weights = probabilities(backend, state; qubits=expanded)
+    weights isa AbstractVector{<:Real} || throw(ArgumentError("readout requires a real probability vector"))
+    Base.require_one_based_indexing(weights)
+    length(weights) == 2^length(expanded) || throw(DimensionMismatch("readout probability count must match qubits"))
+    return vec(_reported_probabilities(reshape(weights, :, 1), errors, indices, expanded))
+end
+
+function readout_probabilities(state::Union{BatchStateVector,BatchDensityMatrix}, errors;
+                               qubits=1:nqubits(state), backend=MOSSQuantum.backend(state))
+    errors, indices, expanded = _readout_probability_inputs(state, errors, qubits)
+    weights = probabilities(backend, state; qubits=expanded)
+    weights isa AbstractMatrix{<:Real} || throw(ArgumentError("batch readout requires a real probability matrix"))
+    Base.require_one_based_indexing(weights)
+    size(weights) == (2^length(expanded), batch_size(state)) ||
+        throw(DimensionMismatch("batch readout probabilities must match the selected qubits and batch size"))
+    return _reported_probabilities(weights, errors, indices, expanded)
 end

@@ -90,6 +90,12 @@ function validate_terminal_sampling(backend::AbstractBackend, state::AbstractQua
     return nothing
 end
 
+function validate_terminal_sampling(backend::CPUBackend, state::_DenseCPUState, qubits)
+    _readout_qubits(state, qubits)
+    probabilities(backend, state; qubits=())
+    return nothing
+end
+
 """
     prepare_terminal_sampling(backend, state, qubits)
 
@@ -125,8 +131,22 @@ end
 _draw_terminal_samples!(output, rng, sampler::_ProbabilityTerminalSampler) =
     _draw_cumulative_samples!(output, rng, sampler.cumulative, sampler.last_positive)
 
+function _count_terminal_samples(rng, sampler::_ProbabilityTerminalSampler, shots)
+    cumulative = sampler.cumulative
+    total = last(cumulative)
+    outcomes = Dict{Int,Int}()
+    for _ in 1:shots
+        basis = _draw_basis_index(rng, cumulative, sampler.last_positive, total)
+        outcomes[basis] = get(outcomes, basis, 0) + 1
+    end
+    return _format_readout_histogram(outcomes, sampler.nqubits)
+end
+
 function _checked_terminal_samples(rng, sampler, shots, nqubits)
-    draws = draw_terminal_samples(rng, sampler, shots)
+    return _validate_terminal_draws(draw_terminal_samples(rng, sampler, shots), shots, nqubits)
+end
+
+function _validate_terminal_draws(draws, shots, nqubits)
     draws isa AbstractMatrix{<:Integer} || throw(ArgumentError("terminal samples must be an integer matrix"))
     Base.require_one_based_indexing(draws)
     size(draws) == (shots, nqubits) || throw(DimensionMismatch("terminal samples must have shots × qubits shape"))
@@ -139,10 +159,27 @@ end
 _prepare_validated_terminal_sampling(backend, state, indices) =
     prepare_terminal_sampling(backend, state, indices)
 
+# A deterministic executor may draw several chunks from this same prepared state.
+_prepare_repeated_terminal_sampling(backend, state, indices) =
+    _prepare_validated_terminal_sampling(backend, state, indices)
+
 function _shot_samples(rng, state, chosen_backend, shots, indices; validated=false)
     sampler = validated ? _prepare_validated_terminal_sampling(chosen_backend, state, indices) :
         prepare_terminal_sampling(chosen_backend, state, indices)
     return _checked_terminal_samples(rng, sampler, shots, length(indices))
+end
+
+# Only the executor-owned scratch can be consumed by terminal measurement.
+# Ordinary samplers also serve callers that retain their state after drawing.
+_draw_workspace_shot!(rng, backend, state, indices) =
+    draw_terminal_samples(rng, _prepare_validated_terminal_sampling(backend, state, indices), 1)
+
+function _dynamic_shot_samples(rng, state, backend, indices, workspace)
+    if state === workspace
+        draws = _draw_workspace_shot!(rng, backend, state, indices)
+        return _validate_terminal_draws(draws, 1, length(indices))
+    end
+    return _shot_samples(rng, state, backend, 1, indices; validated=true)
 end
 
 function _shot_record(position, outcome, probability, kind)
@@ -156,8 +193,8 @@ function _shot_record(position, outcome, probability, kind)
     return MeasurementRecord(position, Int(outcome), clamp(Float64(probability), 0, 1), kind)
 end
 
-function _execute_shot!(circuit::QCircuit, state, chosen_backend, rng, records, register_size)
-    for instruction in circuit
+function _execute_shot!(operations, state, chosen_backend, rng, records, register_size)
+    for instruction in operations
         if instruction isa QCircuit
             state, accepted = _execute_shot!(instruction, state, chosen_backend, rng, records, register_size)
             accepted || return state, false
@@ -179,6 +216,51 @@ function _execute_shot!(circuit::QCircuit, state, chosen_backend, rng, records, 
     return state, true
 end
 
+function _flatten_shot_circuit!(operations, circuit::QCircuit)
+    for instruction in circuit
+        if instruction isa QCircuit
+            _flatten_shot_circuit!(operations, instruction)
+        else
+            push!(operations, instruction)
+        end
+    end
+    return operations
+end
+
+_uses_builtin_shot_state(instruction) = false
+_uses_builtin_shot_state(instruction::Union{Gate,QuantumMap,QMeasure,QSelect}) =
+    parentmodule(typeof(instruction)) === QuantumCircuits
+_uses_builtin_shot_state(instruction::QuantumCircuits.AdjointQuantumGate) =
+    _uses_builtin_shot_state(instruction.parent)
+_uses_builtin_shot_state(::Delay) = true
+
+# Backends can opt in with a predicate for instructions that preserve the
+# register size and do not retain the working state. A prefix may return a
+# different state type; the shot workspace is copied from that result.
+_shot_reuse_filter(backend, state, method) = nothing
+_shot_workspace_safe(reusable, instruction) = reusable(instruction)
+
+function _prepare_shot_prefix(operations, initial, backend, reusable, trajectory::Bool=false)
+    first_dynamic = findfirst(operations) do instruction
+        !(instruction isa AbstractInstruction && _shot_deterministic(instruction) && reusable(instruction))
+    end
+    start = isnothing(first_dynamic) ? length(operations) + 1 : first_dynamic
+    start == 1 && return operations, initial
+
+    # Trajectories start with complex storage even when the supplied state is real.
+    state = trajectory ? StateVector{_trajectory_element_type(eltype(initial))}(initial; copy=true) : copy(initial)
+    for index in 1:start-1
+        state = _execution_apply!(backend, operations[index], state)
+    end
+    return view(operations, start:length(operations)), state
+end
+
+_reset_shot_state(initial, ::Nothing) = copy(initial)
+function _reset_shot_state(initial, scratch)
+    copyto!(storage(scratch), storage(initial))
+    return scratch
+end
+
 """
     execute(circuit, initial_state; shots, qubits=1:nqubits(initial_state), rng, backend)
 
@@ -189,7 +271,8 @@ no terminal sample. This differs from `simulate`'s forced conditional selection.
 Measurement auto-reset behavior is taken from each `QMeasure` instruction.
 
 For deterministic gate/Kraus circuits, evolve once and sample the final
-distribution. For batches, return one `ShotResult` per member, with the full
+distribution. Compatible backends can reuse a deterministic prefix across shots.
+For batches, return one `ShotResult` per member, with the full
 `shots` budget for each member and a shared RNG consumed in member order.
 Set `fusion=true` on a floating-point CPU StateVector to prepare static gate blocks once per call.
 `max_qubits` limits their width (1–5, default 2).
@@ -213,8 +296,8 @@ function execute(circuit::QCircuit, initial_state::AbstractQuantumState;
     _noise_preflight!(Any[],circuit,initial_state,backend,method)
     records = [MeasurementRecord[] for _ in 1:count_shots]
     accepted = falses(count_shots)
-    output = Matrix{Int}(undef, count_shots, length(indices))
     if count_shots == 0
+        output = Matrix{Int}(undef, 0, length(indices))
         return ShotResult(0, indices, output, Dict{String,Int}(), records, accepted)
     end
     fusion && (circuit = _fuse_execution(circuit, max_qubits))
@@ -225,17 +308,26 @@ function execute(circuit::QCircuit, initial_state::AbstractQuantumState;
         output = _shot_samples(rng, final_state, backend, count_shots, indices; validated=true)
         fill!(accepted, true)
     else
+        output = Matrix{Int}(undef, count_shots, length(indices))
+        operations, start_state, scratch = circuit, initial_state, nothing
+        reusable = count_shots > 1 ? _shot_reuse_filter(backend, initial_state, method) : nothing
+        if !isnothing(reusable)
+            flat = _flatten_shot_circuit!(AbstractInstruction[], circuit)
+            operations, start_state = _prepare_shot_prefix(flat, initial_state, backend, reusable)
+            # Extensions can retain their input state, so give them a fresh copy per shot.
+            all(op -> _shot_workspace_safe(reusable, op), operations) && (scratch = copy(start_state))
+        end
         row = 0
         for shot in 1:count_shots
-            state, kept = _execute_shot!(circuit, copy(initial_state), backend, rng,
+            state, kept = _execute_shot!(operations, _reset_shot_state(start_state, scratch), backend, rng,
                                          records[shot], nqubits(initial_state))
             accepted[shot] = kept
             if kept
                 row += 1
-                output[row, :] .= vec(_shot_samples(rng, state, backend, 1, indices; validated=true))
+                output[row, :] .= vec(_dynamic_shot_samples(rng, state, backend, indices, scratch))
             end
         end
-        output = output[1:row, :]
+        row < count_shots && (output = output[1:row, :])
     end
     return ShotResult(count_shots, indices, output, _sample_counts(output), records, accepted)
 end

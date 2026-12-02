@@ -1,5 +1,3 @@
-using Base.Threads
-
 const MIN_SIZE = 1024
 const _CPU_DENSE_GATE_MIN_WORK = 256
 const _CPU_SWAP_MIN_WORK = 16384
@@ -13,16 +11,23 @@ function _parallel_task_count(total_itr::Int, n_threads::Int, min_work::Int, max
     return max(1, min(n_threads, Threads.nthreads(), max_tasks, div(total_itr, min_work)))
 end
 
-function _run_cpu_partition(f::F, total_itr, tasks, partition, args...) where {F}
-    task_local_storage(_CPU_PARALLEL_ACTIVE, true) do
-        f(get_size_1(total_itr, tasks, partition),
-          get_size_2(total_itr, tasks, partition) - 1, args...)
+function _cpu_partition_count(total_itr, n_threads, min_work, max_tasks)
+    tasks = _parallel_task_count(total_itr, n_threads, min_work, max_tasks)
+    if tasks > 1 && get(task_local_storage(), _CPU_PARALLEL_ACTIVE, false) === true
+        return 1
     end
+    return tasks
 end
 
+_partition_boundary(total_itr, tasks, partition) = Int(div(widemul(total_itr, partition), tasks))
 
-get_size_1(total_itr::Int, n_threads::Int, thread_id::Int) = div(total_itr * thread_id, n_threads)
-get_size_2(total_itr::Int, n_threads::Int, thread_id::Int) = div(total_itr * (thread_id + 1), n_threads)
+function _run_cpu_partition(f::F, total_itr, tasks, partition, args...) where {F}
+    # This function runs in a fresh worker task, so the marker needs no reset.
+    task_local_storage(_CPU_PARALLEL_ACTIVE, true)
+    first = _partition_boundary(total_itr, tasks, partition)
+    last = _partition_boundary(total_itr, tasks, partition + 1) - 1
+    return f(first, last, args...)
+end
 
 """
     Run zero-based inclusive partitions, keeping at least min_work iterations
@@ -30,8 +35,8 @@ get_size_2(total_itr::Int, n_threads::Int, thread_id::Int) = div(total_itr * (th
 """
 function parallel_run(total_itr::Int, n_threads::Int, f::F, args...;
                       min_work::Int=MIN_SIZE, max_tasks::Int=n_threads) where {F}
-    tasks = _parallel_task_count(total_itr, n_threads, min_work, max_tasks)
-    if tasks == 1 || get(task_local_storage(), _CPU_PARALLEL_ACTIVE, false) === true
+    tasks = _cpu_partition_count(total_itr, n_threads, min_work, max_tasks)
+    if tasks == 1
         return f(0, total_itr-1, args...)
     end
     # @threads creates a full pool of tasks even when fewer partitions have work.
@@ -42,39 +47,20 @@ function parallel_run(total_itr::Int, n_threads::Int, f::F, args...;
 end
 
 """
-    The inner function f is assumed to be Zero Based
+    Sum zero-based inclusive partitions in partition order. Reductions inside
+    a CPU partition run in the caller's task.
 """
-function parallel_sum(::Type{T}, total_itr::Int, n_threads::Int, f::Function, args...) where {T<:Real}
-    if (total_itr >= MIN_SIZE) && (n_threads > 1)
-        # nave, resi, jobs = partition_jobs(total_itr, n_threads)
-        r = Atomic{T}(0)
-        Threads.@threads for thread_id in 0:(n_threads-1)
-            ist = get_size_1(total_itr, n_threads, thread_id)
-            ifn = get_size_2(total_itr, n_threads, thread_id) - 1
-            atomic_add!(r, f(ist, ifn, args...))
-        end
-        return r[]
-    else
-        return f(0, total_itr-1, args...)
-    end    
-end
-
-
-function parallel_sum(::Type{T}, total_itr::Int, n_threads::Int, f::Function, args...) where {T<:Complex}
-    if (total_itr >= MIN_SIZE) && (n_threads > 1)
-        # nave, resi, jobs = partition_jobs(total_itr, n_threads)
-        RT = real(T)
-        rr = Atomic{RT}(0)
-        ri = Atomic{RT}(0)
-        Threads.@threads for thread_id in 0:(n_threads-1)
-            ist = get_size_1(total_itr, n_threads, thread_id)
-            ifn = get_size_2(total_itr, n_threads, thread_id) - 1
-            tmp = f(ist, ifn, args...)
-            atomic_add!(rr, real(tmp))
-            atomic_add!(ri, imag(tmp))
-        end
-        return Complex(rr[], ri[])
-    else
-        return f(0, total_itr-1, args...)
-    end    
+function parallel_sum(::Type{T}, total_itr::Int, n_threads::Int, f::F, args...) where {T<:Number,F}
+    # Small reductions run inline. Above that cutoff, denser partitions can
+    # use more of the thread budget while keeping a lower bound on their work.
+    min_work = total_itr < 2MIN_SIZE ? MIN_SIZE : MIN_SIZE ÷ 2
+    tasks = _cpu_partition_count(total_itr, n_threads, min_work, n_threads)
+    if tasks == 1
+        return f(0, total_itr - 1, args...)
+    end
+    partials = Vector{T}(undef, tasks)
+    @sync for partition in 0:tasks-1
+        Threads.@spawn partials[partition + 1] = _run_cpu_partition(f, total_itr, tasks, partition, args...)
+    end
+    return foldl(+, partials; init=zero(T))
 end

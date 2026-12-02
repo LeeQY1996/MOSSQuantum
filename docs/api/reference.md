@@ -2724,7 +2724,7 @@ post_select(batch::BatchStateVector, position::Int64; ...)
 post_select(qstate::StateVector, key::Int, state::Int=0; keep::Bool=false)
 ```
 
-Return the collapsed quantum state as well as the probability. If `keep=false`, remove the selected qubit and retain the relative order of the remaining qubits. If `keep=true`, preserve the original number of qubits.
+Return the normalized state and the raw weight of the selected branch. If `keep=false`, remove the selected qubit and retain the relative order of the remaining qubits. If `keep=true`, preserve the original number of qubits.
 
 ```julia
 post_select(batch::BatchStateVector, position, outcome=0; keep=false)
@@ -2762,7 +2762,7 @@ post_select!(batch::BatchStateVector, position::Int64)
 post_select!(qstate::StateVector, key::Int, state::Int=0)
 ```
 
-Post-select the i-th qubit of the quantum state, and the quantum state is updated inplace, the probability is returned.
+Post-select and normalize a branch in place. Return its raw squared norm. The weight must be positive and finite before the state is changed.
 
 ```julia
 post_select!(batch::BatchStateVector, position, outcome=0)
@@ -3382,7 +3382,7 @@ execute(circuit, initial_state; shots, qubits=1:nqubits(initial_state), rng, bac
 
 Run a circuit for a fixed number of attempted shots without modifying its input. Each shot replays intermediate measurements from a fresh state. `QSelect` is a physical measurement and rejection: failed attempts consume a shot and contribute no terminal sample. This differs from `simulate`'s forced conditional selection. Measurement auto-reset behavior is taken from each `QMeasure` instruction.
 
-For deterministic gate/Kraus circuits, evolve once and sample the final distribution. For batches, return one `ShotResult` per member, with the full `shots` budget for each member and a shared RNG consumed in member order. Set `fusion=true` on a floating-point CPU StateVector to prepare static gate blocks once per call. `max_qubits` limits their width (1–5, default 2). This API has no automatic differentiation contract.
+For deterministic gate/Kraus circuits, evolve once and sample the final distribution. Dense CPU execution can reuse a built-in deterministic prefix across multiple shots. For batches, return one `ShotResult` per member, with the full `shots` budget for each member and a shared RNG consumed in member order. Set `fusion=true` on a floating-point CPU StateVector to prepare static gate blocks once per call. `max_qubits` limits their width (1–5, default 2). This API has no automatic differentiation contract.
 
 
 <a id="api-MOSSQuantum-ShotResult"></a>

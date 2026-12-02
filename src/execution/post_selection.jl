@@ -1,30 +1,47 @@
+function _checked_postselection_weight(weight)
+    isfinite(weight) && weight > 0 ||
+        throw(DomainError(weight, "post-selection weight must be positive and finite"))
+    return weight
+end
 
+function _postselection_weight(selected)
+    weight = sum(_born_weight, selected)
+    return _tiny_statevector_weight(weight) ? _born_weight(_scaled_branch_norm(selected)) : weight
+end
 
 function _cpu_apply!(x::QSelect, qstate::StateVector)
-	slice = _qubit_slice(qstate, x.position, x.state)
-	p = real(dot(slice, slice))
-	p > 0 || throw(DomainError(p, "cannot post-select an outcome with zero probability"))
-	x.state == 0 ? _cpu_apply!(gate(x.position, QuantumCircuits.Gates.UP), qstate) : _cpu_apply!(gate(x.position, QuantumCircuits.Gates.DOWN), qstate)
-	qstate.data ./= sqrt(p)
-	return p
+    selected = _qubit_slice(qstate, x.position, x.state)
+    weight = _checked_postselection_weight(_postselection_weight(selected))
+    _collapse_measurement!(storage(qstate), x.position, x.state, weight, false)
+    return weight
+end
+
+function _normalize_postselected(state::StateVector{T}, weight) where {T}
+    S = typeof(one(T) / sqrt(real(one(T))))
+    branch = storage(state)
+    data = _state_broadcast(branch, _statevector_branch_norm(branch, weight)) do amplitude, scale
+        convert(S, amplitude / scale)
+    end
+    return StateVector(data, nqubits(state); preserve_storage=true)
 end
 
 function _cpu_apply(x::QSelect, qstate::StateVector; keep::Bool=false)
-	r = _apply_impl(x, qstate, keep=keep)
-	p = real(dot(storage(r), storage(r)))
-	p > 0 || throw(DomainError(p, "cannot post-select an outcome with zero probability"))
-	return r / sqrt(p), p
+    selected = _apply_impl(x, qstate; keep)
+    weight = _checked_postselection_weight(_postselection_weight(storage(selected)))
+    return _normalize_postselected(selected, weight), weight
 end
 
 """
 	post_select!(qstate::StateVector, key::Int, state::Int=0)
-Post-select the i-th qubit of the quantum state, and the quantum state is updated inplace, the probability is returned.
+
+Post-select and normalize a branch in place. Return its raw squared norm. The
+weight must be positive and finite before the state is changed.
 """
 post_select!(qstate::StateVector, key::Int, state::Int=0) = apply!(QSelect(key, state), qstate)
 
 """
 	post_select(qstate::StateVector, key::Int, state::Int=0; keep::Bool=false)
-Return the collapsed quantum state as well as the probability.
+Return the normalized state and the raw weight of the selected branch.
 If `keep=false`, remove the selected qubit and retain the relative order of the
 remaining qubits. If `keep=true`, preserve the original number of qubits.
 """
@@ -40,9 +57,10 @@ function _apply_throw_impl(x::QSelect, qstate::StateVector)
 end
 
 function _apply_keep_impl(x::QSelect, qstate::StateVector)
-	tmp = copy(qstate)
-	x.state == 0 ? _cpu_apply!(gate(x.position, QuantumCircuits.Gates.UP), tmp) : _cpu_apply!(gate(x.position, QuantumCircuits.Gates.DOWN), tmp)
-	return tmp
+    _check_measurement_position(x.position, nqubits(qstate))
+    result = copy(qstate)
+    _collapse_measurement!(storage(result), x.position, x.state, one(real(eltype(result))), false)
+    return result
 end
 
 function _apply_impl(x::QSelect, qstate::StateVector; keep::Bool=false)
@@ -90,8 +108,8 @@ function _cpu_apply(instruction::QSelect, batch::BatchStateVector; keep::Bool=fa
     end
     data = Matrix{eltype(batch)}(undef, 2^(nqubits(batch) - 1), batch_size(batch))
     for column in 1:batch_size(batch)
-        data[:, column] .= vec(_batch_qubit_slice(batch, instruction.position, instruction.state, column)) ./
-                           sqrt(probabilities[column])
+        branch = _batch_qubit_slice(batch, instruction.position, instruction.state, column)
+        data[:, column] .= vec(branch) ./ _statevector_branch_norm(branch, probabilities[column])
     end
     return BatchStateVector(data, nqubits(batch) - 1, batch_size(batch)), probabilities
 end
@@ -101,10 +119,7 @@ function _batch_postselection_probabilities(batch::BatchStateVector, instruction
     probabilities = Vector{Float64}(undef, batch_size(batch))
     for column in 1:batch_size(batch)
         selected = _batch_qubit_slice(batch, instruction.position, instruction.state, column)
-        probability = Float64(real(dot(selected, selected)))
-        isfinite(probability) && probability > 0 ||
-            throw(DomainError(probability, "every batch column must have positive finite post-selection probability"))
-        probabilities[column] = probability
+        probabilities[column] = _checked_postselection_weight(Float64(_postselection_weight(selected)))
     end
     return probabilities
 end

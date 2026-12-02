@@ -13,6 +13,23 @@ function _readout_index(basis::Int, qubits)
     return index + 1
 end
 
+# A contiguous register in ascending order needs one shift and mask.
+function _readout_mapping(indices)
+    count = length(indices)
+    iszero(count) && return 0
+    start = first(indices)
+    indices == start:(start + count - 1) || return indices
+    mask = (1 << count) - 1
+    return isone(start) ? mask : (start - 1, mask)
+end
+
+_readout_index(basis::Int, mask::Int) = (basis & mask) + 1
+
+function _readout_index(basis::Int, mapping::Tuple{Int,Int})
+    offset, mask = mapping
+    return ((basis >> offset) & mask) + 1
+end
+
 function _probability_tolerance(::Type{T}) where T
     RT = typeof(real(zero(T)))
     # Repeated gate applications and probability summation accumulate rounding.
@@ -31,6 +48,21 @@ function _normalize_probabilities!(values::AbstractVector{<:Real}, tolerance::Re
     return values
 end
 
+function _accumulate_pure_readout!(values, data, mapping)
+    for (i, amplitude) in enumerate(data)
+        values[_readout_index(i - 1, mapping)] += _born_weight(amplitude)
+    end
+    return values
+end
+
+function _accumulate_density_readout!(values, data, mapping, tolerance, convert_weight)
+    for i in axes(data, 1)
+        weight = convert_weight(_density_basis_weight(data[i, i], tolerance))
+        values[_readout_index(i - 1, mapping)] += weight
+    end
+    return values
+end
+
 """
     probabilities(state; qubits=1:nqubits(state))
 
@@ -41,69 +73,55 @@ Third-party representations can implement this method without dense storage.
 """
 function _cpu_probabilities(state::StateVector; qubits=1:nqubits(state))
     indices = _readout_qubits(state, qubits)
+    mapping = _readout_mapping(indices)
     values = zeros(Float64, 2^length(indices))
-    for (i, amplitude) in enumerate(storage(state))
-        values[_readout_index(i - 1, indices)] += abs2(amplitude)
-    end
+    _accumulate_pure_readout!(values, storage(state), mapping)
     return _normalize_probabilities!(values, _probability_tolerance(eltype(state)))
 end
 
 function _cpu_probabilities(state::DensityMatrix; qubits=1:nqubits(state))
     indices = _readout_qubits(state, qubits)
+    mapping = _readout_mapping(indices)
     values = zeros(Float64, 2^length(indices))
     tolerance = _probability_tolerance(eltype(state))
-    data = storage(state)
-    for i in axes(data, 1)
-        values[_readout_index(i - 1, indices)] += _density_basis_weight(data[i, i], tolerance)
-    end
+    _accumulate_density_readout!(values, storage(state), mapping, tolerance, identity)
     return _normalize_probabilities!(values, tolerance)
 end
 
 function _cpu_probabilities(state::BatchStateVector; qubits=1:nqubits(state))
     indices = _readout_qubits(state, qubits)
+    mapping = _readout_mapping(indices)
+    data = storage(state)
+    tolerance = _probability_tolerance(eltype(state))
     values = zeros(Float64, 2^length(indices), batch_size(state))
-    for b in 1:batch_size(state), i in axes(storage(state), 1)
-        values[_readout_index(i - 1, indices), b] += abs2(storage(state)[i, b])
-    end
-    for b in 1:batch_size(state)
-        _normalize_probabilities!(view(values, :, b), _probability_tolerance(eltype(state)))
+    for (column, amplitudes) in zip(eachcol(values), eachcol(data))
+        _accumulate_pure_readout!(column, amplitudes, mapping)
+        _normalize_probabilities!(column, tolerance)
     end
     return values
 end
 
 function _cpu_probabilities(state::BatchDensityMatrix; qubits=1:nqubits(state))
     indices = _readout_qubits(state, qubits)
-    diagonal = _batch_density_diagonal_probabilities(state; normalized=true)
+    mapping = _readout_mapping(indices)
+    data = storage(state)
+    tolerance = _probability_tolerance(eltype(state))
     values = zeros(Float64, 2^length(indices), batch_size(state))
-    for b in 1:batch_size(state), i in axes(diagonal, 1)
-        values[_readout_index(i - 1, indices), b] += diagonal[i, b]
+    for (column, density) in zip(eachcol(values), eachslice(data; dims=3))
+        _accumulate_density_readout!(column, density, mapping, tolerance, Float64)
+        _normalize_probabilities!(column, tolerance)
     end
     return values
 end
 
-function _density_basis_weight(value, tolerance)
+function _checked_density_diagonal(value, tolerance)
     isfinite(value) || throw(ArgumentError("density-matrix diagonal must be finite"))
     abs(imag(value)) <= tolerance || throw(ArgumentError("density-matrix diagonal must be real"))
     real(value) >= -tolerance || throw(DomainError(value, "density-matrix probabilities must be nonnegative"))
-    return max(real(value), 0)
+    return real(value)
 end
 
-# Check the full diagonal before taking a marginal. Invalid entries must not be
-# hidden by cancellation when multiple basis states contribute to one outcome.
-function _batch_density_diagonal_probabilities(state::BatchDensityMatrix; normalized::Bool)
-    data = storage(state)
-    values = Matrix{Float64}(undef, size(data, 1), batch_size(state))
-    tolerance = _probability_tolerance(eltype(state))
-    for b in 1:batch_size(state), i in axes(data, 1)
-        values[i, b] = _density_basis_weight(data[i, i, b], tolerance)
-    end
-    if normalized
-        for b in 1:batch_size(state)
-            _normalize_probabilities!(view(values, :, b), tolerance)
-        end
-    end
-    return values
-end
+_density_basis_weight(value, tolerance) = max(_checked_density_diagonal(value, tolerance), 0)
 
 function _sampling_cdf(distribution)
     all(p -> isfinite(p) && p >= 0, distribution) || throw(ArgumentError("invalid sampling distribution"))
@@ -113,11 +131,15 @@ function _sampling_cdf(distribution)
     return cumulative, findlast(>(0), distribution)
 end
 
+function _draw_basis_index(rng, cumulative, last_positive, total)
+    selected = searchsortedlast(cumulative, rand(rng) * total) + 1
+    return (selected > length(cumulative) ? last_positive : selected) - 1
+end
+
 function _draw_cumulative_samples!(output, rng, cumulative, last_positive)
     total = last(cumulative)
     for shot in axes(output, 1)
-        selected = searchsortedlast(cumulative, rand(rng) * total) + 1
-        basis = (selected > length(cumulative) ? last_positive : selected) - 1
+        basis = _draw_basis_index(rng, cumulative, last_positive, total)
         for bit in axes(output, 2)
             output[shot, bit] = (basis >> (bit - 1)) & 1
         end
@@ -168,13 +190,60 @@ end
 
 sample(state, shots::Integer; rng::Random.AbstractRNG=Random.default_rng(), kwargs...) = sample(rng, state, shots; kwargs...)
 
-function _sample_counts(draws::AbstractMatrix)
-    histogram = Dict{String, Int}()
-    for row in axes(draws, 1)
-        key = join(view(draws, row, :))
-        histogram[key] = get(histogram, key, 0) + 1
+_sample_label(bits) = join(bits)
+_sample_label(bits::AbstractVector{Bool}) = String([bit ? UInt8('1') : UInt8('0') for bit in bits])
+
+function _count_sample!(histogram, bits)
+    key = _sample_label(bits)
+    histogram[key] = get(histogram, key, 0) + 1
+    return histogram
+end
+
+function _format_readout_histogram(outcomes, width)
+    histogram = Dict{String,Int}()
+    sizehint!(histogram, length(outcomes))
+    for (basis, count) in outcomes
+        # The first requested qubit is the least significant bit of the index.
+        key = String([isodd(basis >> bit) ? UInt8('1') : UInt8('0') for bit in 0:(width - 1)])
+        histogram[key] = count
     end
     return histogram
+end
+
+function _sample_counts(draws::AbstractMatrix{<:Integer})
+    width = size(draws, 2)
+    width <= 8sizeof(UInt) || return _string_sample_counts(draws)
+    outcomes = Dict{UInt,Int}()
+    for row in axes(draws, 1)
+        basis = zero(UInt)
+        for (bit, column) in enumerate(axes(draws, 2))
+            value = @inbounds draws[row, column]
+            (iszero(value) || isone(value)) || return _string_sample_counts(draws)
+            basis |= UInt(value) << (bit - 1)
+        end
+        outcomes[basis] = get(outcomes, basis, 0) + 1
+    end
+    return _format_readout_histogram(outcomes, width)
+end
+
+_sample_counts(draws::AbstractMatrix) = _string_sample_counts(draws)
+
+function _string_sample_counts(draws)
+    histogram = Dict{String,Int}()
+    for row in axes(draws, 1)
+        _count_sample!(histogram, view(draws, row, :))
+    end
+    return histogram
+end
+
+function _count_dense_readout(rng, state, shots, qubits)
+    count_shots = _execution_shots(shots)
+    indices = _readout_qubits(state, qubits)
+    weights = probabilities(state; qubits=indices)
+    histogram(distribution) = _count_terminal_samples(
+        rng, _ProbabilityTerminalSampler(distribution, length(indices)), count_shots)
+    return weights isa AbstractVector ? histogram(weights) :
+        [histogram(view(weights, :, member)) for member in axes(weights, 2)]
 end
 
 """
@@ -184,6 +253,11 @@ Terminal-readout histogram. In each string the leftmost character is the first
 requested qubit. Batch input returns one histogram per batch element.
 """
 function counts(rng::Random.AbstractRNG, state, shots::Integer; kwargs...)
+    # The custom sample protocol also covers registered storage and readout noise.
+    if state isa _DenseCPUState && state.data isa Array && isnothing(get(kwargs, :readout, nothing)) &&
+       all(key -> key in (:qubits, :readout), keys(kwargs))
+        return _count_dense_readout(rng, state, shots, get(kwargs, :qubits, 1:nqubits(state)))
+    end
     draws = sample(rng, state, shots; kwargs...)
     return ndims(draws) == 2 ? _sample_counts(draws) :
         [_sample_counts(view(draws, :, :, b)) for b in axes(draws, 3)]

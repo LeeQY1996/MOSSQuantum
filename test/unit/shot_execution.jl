@@ -28,8 +28,8 @@ MOSSQuantum.prepare_terminal_sampling(::DirectBackend, state::StateVector, qubit
     DirectSampler(state, collect(qubits))
 function MOSSQuantum.draw_terminal_samples(rng::AbstractRNG, sampler::DirectSampler, shots::Integer)
     distribution = probabilities(CPUBackend(), sampler.state; qubits=sampler.qubits)
-    return MOSSQuantum._draw_samples!(Matrix{Int}(undef, shots, length(sampler.qubits)),
-                                      rng, distribution, shots, length(sampler.qubits))
+    return BitMatrix(MOSSQuantum._draw_samples!(Matrix{Int}(undef, shots, length(sampler.qubits)),
+                                                rng, distribution, shots, length(sampler.qubits)))
 end
 MOSSQuantum.supports(::ProbeBackend, ::QCircuit, ::StateVector; action=:apply) = action === :apply
 function MOSSQuantum.probabilities(b::ProbeBackend, state::StateVector; qubits=1:nqubits(state))
@@ -51,7 +51,73 @@ end
     readout = ReadoutError(2; p0_to_1=1.0, p1_to_0=1.0)
     @test execute(QCircuit(), state; shots=12, backend=chosen, qubits=[2,1],
                   readout=readout).counts == Dict("10" => 12)
+    @test execute(QCircuit(), state; shots=12, backend=chosen, qubits=[2,1],
+                  result=:counts).counts == Dict("00" => 12)
+    @test execute(QCircuit(), state; shots=12, backend=chosen, qubits=[2,1],
+                  readout=readout, result=:counts).counts == Dict("10" => 12)
     @test estimate(QubitsTerm(1=>"Z"), state; shots=10, backend=chosen).value == 1
+end
+
+@testset "Terminal histogram handles bit matrices and word boundaries" begin
+    for width in (0, 4, 8sizeof(UInt), 8sizeof(UInt) + 1)
+        draws = falses(3, width)
+        if width > 0
+            draws[1, 1] = true
+            draws[2:end, end] .= true
+        end
+        labels = [join(Int.(row)) for row in eachrow(draws)]
+        expected = Dict(label => count(==(label), labels) for label in labels)
+        @test MOSSQuantum._sample_counts(Matrix{Int}(draws)) == expected
+        @test MOSSQuantum._sample_counts(draws) == expected
+    end
+end
+
+@testset "Dense terminal counts reuse the sample stream" begin
+    circuit = QCircuit([HGate(1), HGate(3), CNOTGate(1, 2)])
+    pure = circuit * StateVector(3)
+    batch = BatchStateVector(hcat(storage(pure), storage(StateVector(3))))
+    states = (pure, DensityMatrix(pure), batch, BatchDensityMatrix(batch),
+              BatchStateVector(3, 0), BatchDensityMatrix(3, 0))
+    for state in states, qubits in ((3, 1), (2, 3, 1), ()), shots in (0, 37)
+        sample_rng, count_rng = Xoshiro(71), Xoshiro(71)
+        draws = sample(sample_rng, state, shots; qubits)
+        expected = ndims(draws) == 2 ? MOSSQuantum._sample_counts(draws) :
+            [MOSSQuantum._sample_counts(view(draws, :, :, i)) for i in axes(draws, 3)]
+        @test counts(count_rng, state, shots; qubits) == expected
+        @test rand(count_rng) == rand(sample_rng)
+    end
+
+    error_model = ReadoutError(1; p0_to_1=1.0, p1_to_0=1.0)
+    @test counts(Xoshiro(71), StateVector(1), 4; readout=error_model) == Dict("1" => 4)
+    @test_throws ArgumentError counts(Xoshiro(71), StateVector([2.0, 0]), 0)
+    @test_throws ArgumentError counts(Xoshiro(71), pure, 0; qubits=(2, 2))
+    @test_throws ArgumentError counts(Xoshiro(71), pure, -1)
+end
+
+@testset "Dense terminal counts avoid allocating shot matrices" begin
+    state, batch, rng = StateVector(12), BatchStateVector(12, 3), Xoshiro(51)
+    counts(rng, state, 2)
+    counts(rng, batch, 2)
+    @test (@allocated counts(rng, state, 10_000)) < 500_000
+    @test (@allocated counts(rng, batch, 10_000)) < 650_000
+end
+
+@testset "Full deterministic execution avoids per-shot histogram allocation" begin
+    circuit, state, rng = QCircuit(), StateVector(12), Xoshiro(1)
+    execute(circuit, state; shots=10, rng)
+    execute(circuit, state; shots=10, qubits=(), rng)
+    metadata_bytes = @allocated execute(circuit, state; shots=10_000, qubits=(), rng)
+    full_bytes = @allocated execute(circuit, state; shots=10_000, rng)
+    @test full_bytes - metadata_bytes < 1_500_000
+end
+
+@testset "CPU terminal preflight avoids an outcome table" begin
+    backend, state, qubits = CPUBackend(), StateVector(12), 1:12
+    @test MOSSQuantum.validate_terminal_sampling(backend, state, qubits) === nothing
+    @test (@allocated MOSSQuantum.validate_terminal_sampling(backend, state, qubits)) < 4096
+    @test_throws ArgumentError MOSSQuantum.validate_terminal_sampling(backend, state, [1, 1])
+    storage(state)[1] = 0
+    @test_throws ArgumentError MOSSQuantum.validate_terminal_sampling(backend, state, qubits)
 end
 
 @testset "Circuit shots and terminal readout" begin
@@ -144,6 +210,10 @@ end
     @test isempty(empty.measurements)
     @test isempty(empty.accepted)
     @test isempty(empty.counts)
+    registers = execute(QCircuit(), StateVector(1); shots=2).classical
+    registers[1][:sample] = 1
+    @test isempty(registers[2])
+    @test registers[1].values !== registers[1].physical
     @test_throws ArgumentError execute(QCircuit(), StateVector(1); shots=-1)
     @test_throws ArgumentError execute(QCircuit(), StateVector(1); shots=true)
     @test_throws ArgumentError execute(QCircuit(), StateVector([2.0, 0]); shots=0)

@@ -56,7 +56,8 @@ Base.convert(::Type{StateVector{T}}, x::StateVector) where {T<:Number} = StateVe
 Base.copy(x::StateVector) = StateVector(x; copy=true)
 
 Base.cat(v::StateVector) = v
-function Base.cat(v::StateVector...)
+function Base.cat(first::StateVector, second::StateVector, rest::StateVector...)
+    v = (first, second, rest...)
     for state in v
         _require_cpu_storage(state, cat)
     end

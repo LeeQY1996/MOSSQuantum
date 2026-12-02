@@ -1,3 +1,6 @@
+# Widen before squaring so probabilities representable in Float64 survive
+# even when the input amplitudes are stored at lower precision.
+_born_weight(amplitude::T) where {T<:Number} = abs2(convert(promote_type(Float64, T), amplitude))
 
 """Draw an index from finite, nonnegative weights using the supplied RNG."""
 function discrete_sample(rng::Random.AbstractRNG, weights::AbstractVector{<:Real})

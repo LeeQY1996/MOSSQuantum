@@ -67,6 +67,48 @@ end
     @test snapshot.groups[1].bases == [:X]
 end
 
+@testset "Large and subnormal local matrix coefficients" begin
+    large = 1e308
+    constant = measurement_plan(QubitsTerm(1 => [large 0.0; 0.0 large]))
+    @test constant.constant == large
+    @test isempty(constant.groups)
+    for (matrix, axis) in (([large 0.0; 0.0 -large], :Z),
+                           ([0.0 large; large 0.0], :X),
+                           ([0.0 -large*im; large*im 0.0], :Y))
+        group = only(measurement_plan(QubitsTerm(1 => matrix)).groups)
+        @test group.bases == [axis]
+        @test only(group.terms).coefficient == large
+    end
+    smallest = nextfloat(0.0)
+    @test measurement_plan(QubitsTerm(1 => [smallest 0.0; 0.0 smallest])).constant == smallest
+end
+
+@testset "Long single Pauli word with a one-term expansion limit" begin
+    positions = collect(128:-1:1)
+    factors = fill(ComplexF64[1 0; 0 -1], length(positions))
+    factors[64] = Matrix{ComplexF64}(I, 2, 2)
+    observable = QubitsTerm(positions, factors, 1.25)
+    plan = measurement_plan(observable; max_terms=1)
+    group = only(plan.groups)
+    @test plan.nqubits == 128
+    @test group.qubits == filter(!=(positions[64]), 1:128)
+    @test all(==(:Z), group.bases)
+    @test only(group.terms).coefficient == 1.25
+end
+
+@testset "Different Pauli words with the same support need separate groups" begin
+    local_matrix = ComplexF64[1 1-im; 1+im -1]
+    sites = [2, 3, 5, 7]
+    observable = 0.5 + QubitsTerm(sites, fill(local_matrix, length(sites)), 1.25)
+    grouped = measurement_plan(observable; grouping=:qwc)
+    separate = measurement_plan(observable; grouping=:none)
+    @test grouped.grouping === :qwc
+    @test grouped.constant == separate.constant == 0.5
+    @test length(grouped.groups) == length(separate.groups) == 3^length(sites)
+    @test all(group -> group.qubits == sites && only(group.terms).coefficient == 1.25, grouped.groups)
+    @test [group.bases for group in grouped.groups] == [group.bases for group in separate.groups]
+end
+
 @testset "Pauli basis rotations and finite-shot statistics" begin
     x, y, z = (QubitsTerm(1 => axis) for axis in ("X", "Y", "Z"))
     plus_x = StateVector(ComplexF64[1, 1] / sqrt(2))

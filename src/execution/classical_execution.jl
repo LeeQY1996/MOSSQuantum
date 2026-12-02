@@ -4,7 +4,8 @@ _has_classical(::Conditional) = true
 _has_classical(x::QCircuit) = any(_has_classical,x)
 
 function _initial_classical(value)
-    register = isnothing(value) ? ClassicalRegister() : value isa ClassicalRegister ? copy(value) : ClassicalRegister(value)
+    isnothing(value) && return ClassicalRegister()
+    register = value isa ClassicalRegister ? copy(value) : ClassicalRegister(value)
     keys(register.values) == keys(register.physical) || throw(ArgumentError("classical reported/physical keys must agree"))
     for data in (register.values,register.physical)
         all(v -> v in (0,1),values(data)) || throw(ArgumentError("classical registers contain bits only"))

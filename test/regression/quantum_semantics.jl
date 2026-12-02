@@ -14,6 +14,48 @@ using MOSSQuantum.Utilities
     @test fidelity(DensityMatrix(zero_state), maximally_mixed) ≈ 0.5
     @test fidelity(maximally_mixed, maximally_mixed) ≈ 1
 
+    @testset "Small diagonal populations" begin
+        for T in (Float32, Float64), population in (eps(T)^2, floatmin(T))
+            rare = DensityMatrix(Diagonal(T[1, population]))
+            occupied = DensityMatrix(Diagonal(T[0, 1]))
+            @test fidelity(rare, occupied) ≈ population rtol=8eps(T)
+            @test fidelity(occupied, rare) ≈ fidelity(rare, one_state) rtol=8eps(T)
+        end
+
+        population = 1e-18
+        rare = DensityMatrix(Diagonal([1, population, 4population, 0]))
+        subspace = ComplexF64[0.6 0.15im; -0.15im 0.4]
+        matrix = zeros(ComplexF64, 4, 4)
+        matrix[2:3, 2:3] .= subspace
+        coherent = DensityMatrix(matrix)
+        scaled = Diagonal([1, 4]) * subspace
+        expected = population * (real(tr(scaled)) + 2sqrt(real(det(scaled))))
+        @test fidelity(rare, coherent) ≈ expected rtol=1e-12
+        @test fidelity(coherent, rare) ≈ expected rtol=1e-12
+        @test_throws ArgumentError fidelity(DensityMatrix(Diagonal([Inf, 0.0])), DensityMatrix(one_state))
+    end
+
+    @testset "Borderline eigenvalues in coherent states" begin
+        amplitudes = ComplexF64[
+            0.12118534068629172 + 0.2779890920320371im,
+            0.3811044575731126 + 1.0483950480039506im,
+            -0.5490045801973059 - 1.1809551154684046im,
+            -0.17337901876070408 - 0.450651383809485im,
+        ]
+        projector = amplitudes * amplitudes'
+        pure = DensityMatrix(projector ./ real(tr(projector)))
+        uniform = DensityMatrix(Diagonal(fill(0.25, 4)))
+        @test fidelity(pure, uniform) ≈ 0.25 atol=1e-12
+        @test fidelity(uniform, pure) ≈ 0.25 atol=1e-12
+
+        population = 5eps(Float64)
+        rare = zeros(ComplexF64, 4, 4)
+        rare[1, 1] = 1 - population
+        rare[2:3, 2:3] .= (population / 2) .* [1 im; -im 1]
+        occupied = DensityMatrix(StateVector(ComplexF64[0, 1, -im, 0] / sqrt(2)))
+        @test fidelity(DensityMatrix(rare), occupied) ≈ population rtol=2e-12
+    end
+
     @testset "Pure-state representation invariance" begin
         for (a, b) in (
             (ComplexF64[1, 2im], ComplexF64[2 + im, -1]),

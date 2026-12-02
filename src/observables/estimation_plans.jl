@@ -114,7 +114,7 @@ function _estimate_groups(bound,allocations,rng,parallel,chunk_size)
                 _readout_samples!(draws, e.plan.expanded, e.plan.readout, rng)
                 view(draws, :, 1:length(g.qubits))
             end for firstshot in 1:chunk_size:n)
-            push!(groups, _group_estimate_chunks(g, chunks))
+            push!(groups, _group_estimate_chunks(g, chunks, n))
         else
             push!(groups,_group_estimate(g,execute(e;shots=n,result=:counts,rng,parallel,chunk_size).counts))
         end

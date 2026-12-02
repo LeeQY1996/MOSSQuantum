@@ -29,10 +29,19 @@ supports(::CPUBackend, ::DensityMatrixEvolution, state::AbstractQuantumState; ac
 supports(::CPUBackend, ::KrausTrajectory, state::AbstractQuantumState; action::Symbol=:apply) =
     action === :apply && state isa Union{StateVector,BatchStateVector} && _cpu_storage_supported(state.data)
 
+_shot_reuse_filter(::CPUBackend, state::Union{StateVector,DensityMatrix},
+                   ::Union{DensityMatrixEvolution,KrausTrajectory}) =
+    _cpu_storage_supported(storage(state)) ? _uses_builtin_shot_state : nothing
+
 struct _CompiledConditional
     condition::ClassicalCondition
     then_branch::Vector{Any}
     else_branch::Vector{Any}
+end
+
+function _shot_workspace_safe(reusable, instruction::_CompiledConditional)
+    return all(op -> _shot_workspace_safe(reusable, op), instruction.then_branch) &&
+           all(op -> _shot_workspace_safe(reusable, op), instruction.else_branch)
 end
 
 struct _TrajectoryChannel <: _CompiledStochasticChannel
@@ -166,10 +175,9 @@ function _noise_attempt(flat,initial,chosen,rng,errors,expanded,keep_records,met
                         final_state=false,workspace=nothing,classical=nothing)
     if method isa KrausTrajectory
         workspace = isnothing(workspace) ? _trajectory_workspace(initial,flat) : workspace
-        state = workspace.state
-        copyto!(storage(state),storage(initial))
+        state = _reset_shot_state(initial, workspace.state)
     else
-        state = copy(initial)
+        state = _reset_shot_state(initial, workspace)
     end
     records = MeasurementRecord[]
     register = _initial_classical(classical)
@@ -177,7 +185,7 @@ function _noise_attempt(flat,initial,chosen,rng,errors,expanded,keep_records,met
         keep_records,method,workspace,nqubits(initial))
     accepted || return nothing,records,register
     final_state && return state,records,register
-    draws = _shot_samples(rng,state,chosen,1,expanded; validated=true)
+    draws = _dynamic_shot_samples(rng,state,chosen,expanded,workspace)
     _readout_samples!(draws,expanded,errors,rng)
     return vec(draws),records,register
 end
@@ -246,7 +254,13 @@ function _execute_noisy(circuit, initial; shots, qubits, rng, backend, noise_mod
         end
     end
     prepared = deterministic && count_shots > 0 ? simulate(circuit,initial; backend,rng).state : nothing
-    distribution = isnothing(prepared) ? nothing : _prepare_validated_terminal_sampling(backend,prepared,expanded)
+    distribution = if isnothing(prepared)
+        nothing
+    elseif count_shots > chunk_size
+        _prepare_repeated_terminal_sampling(backend, prepared, expanded)
+    else
+        _prepare_validated_terminal_sampling(backend, prepared, expanded)
+    end
     workspace = method isa KrausTrajectory && !parallel ? _trajectory_workspace(initial,flat) : nothing
     return _execute_prepared(initial,backend,errors,method,indices,flat,expanded,deterministic,distribution,
         classical;count_shots,rng,result,parallel,chunk_size,workspace)
@@ -255,10 +269,27 @@ end
 # Both ordinary execution and prepared plans use the same sampling/RNG kernel.
 function _execute_prepared(initial,backend,errors,method,indices,flat,expanded,deterministic,distribution,
                            classical;count_shots,rng,result,parallel,chunk_size,workspace=nothing)
-    records = result === :full ? [MeasurementRecord[] for _ in 1:count_shots] : Vector{MeasurementRecord}[]
-    registers = result === :full ? Vector{ClassicalRegister}(undef,count_shots) : ClassicalRegister[]
-    accepted = result === :full ? falses(count_shots) : falses(0)
-    samples = Matrix{Int}(undef,result === :full ? count_shots : 0,length(indices))
+    if result === :counts && deterministic && isempty(errors) &&
+       distribution isa _ProbabilityTerminalSampler && distribution.nqubits == length(indices)
+        histogram = _count_terminal_samples(rng, distribution, count_shots)
+        return CountsResult(count_shots, count_shots, indices, histogram)
+    end
+    shot_ops, shot_input, shot_workspace = flat, initial, workspace
+    if !deterministic && count_shots > 1
+        reusable = _shot_reuse_filter(backend, initial, method)
+        if !isnothing(reusable)
+            trajectory = method isa KrausTrajectory
+            shot_ops, shot_input = _prepare_shot_prefix(flat, initial, backend, reusable, trajectory)
+            if !trajectory && all(op -> _shot_workspace_safe(reusable, op), shot_ops)
+                shot_workspace = copy(shot_input)
+            end
+        end
+    end
+    full = result === :full
+    records = full ? [MeasurementRecord[] for _ in 1:count_shots] : Vector{MeasurementRecord}[]
+    registers = full ? Vector{ClassicalRegister}(undef,count_shots) : ClassicalRegister[]
+    accepted = full ? falses(count_shots) : falses(0)
+    samples = Matrix{Int}(undef, full ? count_shots : 0, length(indices))
     histogram = Dict{String,Int}()
     accepted_count = 0
     for firstshot in 1:chunk_size:count_shots
@@ -268,12 +299,13 @@ function _execute_prepared(initial,backend,errors,method,indices,flat,expanded,d
             _readout_samples!(draws,expanded,errors,rng)
             for j in 1:count
                 row = view(draws,j,1:length(indices))
-                key = join(row); histogram[key] = get(histogram,key,0)+1
                 accepted_count += 1
-                if result === :full
+                if full
                     samples[accepted_count,:] .= row
                     accepted[firstshot+j-1] = true
                     registers[firstshot+j-1] = _initial_classical(classical)
+                else
+                    _count_sample!(histogram, row)
                 end
             end
         else
@@ -281,38 +313,40 @@ function _execute_prepared(initial,backend,errors,method,indices,flat,expanded,d
             # the same draws in the same Julia environment.
             seeds = [rand(rng,UInt64) for _ in 1:count]
             outcomes = Vector{Any}(undef,count)
-            run = (j,work) -> (outcomes[j] = _noise_attempt(flat,initial,backend,Random.Xoshiro(seeds[j]),
-                errors,expanded,result === :full,method;workspace=work,classical=classical))
+            run = (j,work) -> (outcomes[j] = _noise_attempt(shot_ops,shot_input,backend,Random.Xoshiro(seeds[j]),
+                errors,expanded,full,method;workspace=work,classical=classical))
             if parallel
                 workers = min(Threads.nthreads(),count)
                 Threads.@threads for worker in 1:workers
-                    work = _trajectory_workspace(initial,flat)
+                    work = _trajectory_workspace(shot_input,shot_ops)
                     for j in worker:workers:count
                         run(j,work)
                     end
                 end
             else
                 for j in 1:count
-                    run(j,workspace)
+                    run(j,shot_workspace)
                 end
             end
             for j in 1:count
                 row, record, register = outcomes[j]
-                result === :full && (registers[firstshot+j-1] = register)
-                result === :full && (records[firstshot+j-1] = record)
+                full && (registers[firstshot+j-1] = register)
+                full && (records[firstshot+j-1] = record)
                 isnothing(row) && continue
                 row = view(row,1:length(indices))
-                key = join(row); histogram[key] = get(histogram,key,0)+1
                 accepted_count += 1
-                if result === :full
+                if full
                     samples[accepted_count,:] .= row
                     accepted[firstshot+j-1] = true
+                else
+                    _count_sample!(histogram, row)
                 end
             end
         end
     end
-    return result === :counts ? CountsResult(count_shots,accepted_count,indices,histogram) :
-        ShotResult(count_shots,indices,samples[1:accepted_count,:],histogram,records,accepted,registers)
+    full || return CountsResult(count_shots, accepted_count, indices, histogram)
+    accepted_count < count_shots && (samples = samples[1:accepted_count, :])
+    return ShotResult(count_shots, indices, samples, _sample_counts(samples), records, accepted, registers)
 end
 
 function execute(program::NoisyCircuit, initial::AbstractQuantumState; noise_model=nothing, readout=ReadoutError[], kwargs...)

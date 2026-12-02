@@ -89,22 +89,28 @@ end
 # Weighted Welford accumulation from counts preserves covariance within a group
 # without retaining the shots × qubits sample matrix.
 function _group_estimate(group::MeasurementGroup, histogram::Dict{String,Int})
+    shots = sum(values(histogram))
+    shots >= 2 || throw(ArgumentError("group variance needs at least two shots"))
     total = 0
     mean = 0.0
-    m2 = 0.0
+    standard_deviation = 0.0
     columns = [[findfirst(==(q),group.qubits) for q in term.positions] for term in group.terms]
     for key in sort!(collect(keys(histogram)))
         weight = histogram[key]
+        iszero(weight) && continue
         energy = sum(term.coefficient * (isodd(sum(key[c] == '1' for c in cols)) ? -1 : 1)
                      for (term,cols) in zip(group.terms,columns))
         next = total+weight
         delta = energy-mean
         mean += delta*(weight/next)
-        m2 += delta^2*total*(weight/next)
+        if total > 0
+            # Accumulate the normalized shifts before squaring to retain subnormal variance.
+            shift = delta * sqrt((total / next) * (weight / (shots - 1)))
+            standard_deviation = hypot(standard_deviation, shift)
+        end
         total = next
     end
-    total >= 2 || throw(ArgumentError("group variance needs at least two shots"))
-    variance = max(0.0,m2/(total-1))
+    variance = abs2(standard_deviation)
     isfinite(mean) && isfinite(variance) || throw(ArgumentError("measurement statistics overflowed Float64"))
-    return GroupEstimate(group,total,mean,variance)
+    return GroupEstimate(group,shots,mean,variance)
 end
