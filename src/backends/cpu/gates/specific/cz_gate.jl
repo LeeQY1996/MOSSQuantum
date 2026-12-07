@@ -35,14 +35,15 @@ function _swap_cnot_pairs!(first, last, data, low_mask, middle_mask, high_mask, 
     return nothing
 end
 
-function _apply_cnot!(data::AbstractVector, control::Int, target::Int)
+function _apply_cnot!(data::AbstractVector, control::Int, target::Int,
+                      schedule::F=parallel_run) where {F<:Function}
     control_bit, target_bit = 1 << (control - 1), 1 << (target - 1)
     lower, upper = minmax(control_bit, target_bit)
     # Insert two zero bits while retaining the batch index in the higher bits.
     low_mask = lower - 1
     middle_mask = (upper - 1) & ~(2lower - 1)
     high_mask = ~(2upper - 1)
-    return parallel_run(length(data) ÷ 4, Threads.nthreads(), _swap_cnot_pairs!,
+    return schedule(length(data) ÷ 4, Threads.nthreads(), _swap_cnot_pairs!,
         data, low_mask, middle_mask, high_mask, control_bit, target_bit;
         min_work=_CPU_SWAP_MIN_WORK)
 end

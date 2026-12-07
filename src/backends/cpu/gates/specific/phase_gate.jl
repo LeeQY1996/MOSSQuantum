@@ -1,4 +1,45 @@
+function _apply_rz_range!(first, last, data, stride, low_phase, high_phase)
+    mask = stride - 1
+    if stride < 8
+        @inbounds @simd for pair in first:last
+            low = pair + (pair & ~mask) + 1
+            data[low] *= low_phase
+            data[low + stride] *= high_phase
+        end
+        return nothing
+    end
 
+    # The two streams are contiguous and disjoint within a target-bit block.
+    pair = first
+    while pair <= last
+        offset = pair & mask
+        count = min(last - pair + 1, stride - offset)
+        low = 2pair - offset + 1
+        @inbounds @simd ivdep for index in low:(low + count - 1)
+            data[index] *= low_phase
+            data[index + stride] *= high_phase
+        end
+        pair += count
+    end
+    return nothing
+end
+
+function _apply_rz!(gate::RzGate, data::Vector{Complex{T}},
+                    schedule::F) where {T<:Union{Float32,Float64},F<:Function}
+    low, high = Gates._rz_phases(parameters(gate)[1])
+    low_phase, high_phase = Complex{T}(low), Complex{T}(high)
+    stride = 1 << (only(positions(gate)) - 1)
+    pairs = length(data) ÷ 2
+    threads = Threads.nthreads()
+    if schedule === parallel_run && _cpu_partition_count(pairs, threads, _CPU_PHASE_MIN_WORK, threads) == 1
+        return _apply_rz_range!(0, pairs - 1, data, stride, low_phase, high_phase)
+    end
+    return schedule(pairs, threads, _apply_rz_range!, data, stride, low_phase, high_phase;
+                    min_work=_CPU_PHASE_MIN_WORK)
+end
+
+apply_threaded!(gate::RzGate, data::Vector{Complex{T}}) where {T<:Union{Float32,Float64}} =
+    _apply_rz!(gate, data, parallel_run)
 
 """
     specialization for PHASEGate

@@ -264,14 +264,23 @@ end
 apply!(b::AbstractBackend, circuit::QCircuit, state::AbstractQuantumState) =
     _apply_backend_circuit!(b, circuit, state)
 
-# Resolve the circuit/backend intersection explicitly.
+"""
+    apply!(backend::CPUBackend, circuit::QCircuit, state; reuse_gate_workers=false, rng)
+
+Execute a CPU circuit. The experimental `reuse_gate_workers=true` mode can reuse
+worker tasks across flat Rx, Ry, Rz, and CNOT circuits of at least 16 gates on
+dense complex state vectors of at least 17 qubits. Other calls use per-gate scheduling.
+"""
 function apply!(b::CPUBackend, circuit::QCircuit, state::_DenseCPUState;
-                rng::Random.AbstractRNG=Random.default_rng())
+                rng::Random.AbstractRNG=Random.default_rng(), reuse_gate_workers::Bool=false)
     QuantumCircuits._require_bound_parameters(circuit)
     _require_cpu_storage(state, circuit)
     validate_backend_execution(b, circuit, state; mode=:apply)
     supports(b, circuit, state) || throw(UnsupportedOperation(b, circuit, state, :apply))
     validate_positions(circuit, nqubits(state))
+    if reuse_gate_workers && state isa StateVector && _try_apply_cpu_gate_jobs!(circuit, state)
+        return state
+    end
     return _cpu_apply!(circuit, state; rng=rng)
 end
 
@@ -280,6 +289,24 @@ apply!(operation::AbstractInstruction, state::AbstractQuantumState; kwargs...) =
     apply!(backend(state), operation, state; kwargs...)
 apply!(operation::AbstractInstruction, state::_DenseCPUState; kwargs...) =
     apply!(backend(state), operation, state; kwargs...)
+
+const _CPU_STATE_BACKEND_METHOD = which(backend, (StateVector,))
+const _CPU_GATE_APPLY_METHOD = which(apply!, (AbstractInstruction, StateVector))
+const _CPU_BACKEND_GATE_APPLY_METHOD = which(apply!, (CPUBackend, AbstractInstruction, StateVector))
+
+_matches_method(f, args, method) = hasmethod(f, args) && which(f, args) === method
+
+function _default_cpu_gate_dispatch(state::StateVector)
+    state_type = typeof(state)
+    _matches_method(backend, (state_type,), _CPU_STATE_BACKEND_METHOD) || return false
+    # A specialized public hook must observe the individual gate calls.
+    for gate_type in (RxGate, RyGate, RzGate, CNOTGate)
+        _matches_method(apply!, (gate_type, state_type), _CPU_GATE_APPLY_METHOD) || return false
+        _matches_method(apply!, (CPUBackend, gate_type, state_type), _CPU_BACKEND_GATE_APPLY_METHOD) ||
+            return false
+    end
+    return true
+end
 
 """
     expectation(backend, observable, state)

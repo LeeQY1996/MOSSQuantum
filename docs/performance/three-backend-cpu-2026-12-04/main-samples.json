@@ -1,0 +1,1313 @@
+{
+  "cases": {
+    "qcbm17": {
+      "qubits": 17,
+      "gates": 697,
+      "gate_sha256": "41714bc2efbf2975b29dec3bb123cd2d44b5e62443f32cfcd213ab34b91b376b",
+      "initial_sha256": "a15b6ae181593dd859b8d9165083b0955df37fef5019c2073fc3ae3a8bd9831a"
+    },
+    "qcbm20": {
+      "qubits": 20,
+      "gates": 820,
+      "gate_sha256": "cb6cadf386754798222fa7b720c4f6b94667d150572900867b1f276e259cbd05",
+      "initial_sha256": "c590f682cdddef83111206f189bf9e5603af1ac2d3234034cc0acf4646bd49a3"
+    },
+    "chain20": {
+      "qubits": 20,
+      "gates": 390,
+      "gate_sha256": "b5df8ddd675e6862e11cf9a5edbad5ddadbea6b1915efc7b1f449232aa816665",
+      "initial_sha256": "c590f682cdddef83111206f189bf9e5603af1ac2d3234034cc0acf4646bd49a3"
+    }
+  },
+  "warmups": 2,
+  "samples_per_round": 5,
+  "bench_source_sha256": {
+    "controller": "8c1cb7e8740f350c48e6896cdd9125e4f9571171fbc11d675e6389adac6a7a83",
+    "mindquantum_worker": "8a3cf39b40963671e22123e9932d8400c1121ba05ed2d26610c2590312bcf2f7",
+    "moss_worker": "ea7ca9827b82002b9ed11987a98bc6b106f086a3601d9668fb6a7b7430f1d92c",
+    "qulacs_worker": "e2350bb6cbe3b7e0c72e873f001b2e05a9f884173862932d6e22c93154adaf6d"
+  },
+  "manifest_sha256": "5a855f524faed54453e954561b8b1c4a615562e457ac608b134872652e072f11",
+  "runs": [
+    {
+      "threads": 1,
+      "round": 1,
+      "cpus": "12",
+      "order": [
+        "moss",
+        "mindquantum",
+        "qulacs"
+      ],
+      "runtime": {
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "1",
+          "blas_threads": "1",
+          "cpus": "12",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        },
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": "12",
+          "simulator": "mqvector",
+          "binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "native_thread_affinity": [
+            "12",
+            "12"
+          ]
+        },
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "12",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        }
+      },
+      "measurements": [
+        {
+          "case": "qcbm17",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.047338877,
+            0.047369277,
+            0.047481749,
+            0.047418969,
+            0.047341189
+          ],
+          "relative_l2_to_qulacs": 1.912234590717574e-15
+        },
+        {
+          "case": "qcbm20",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.520407578,
+            0.568057524,
+            0.519692249,
+            0.520887267,
+            0.519789936
+          ],
+          "relative_l2_to_qulacs": 2.0880415869003336e-15
+        },
+        {
+          "case": "chain20",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.230416038,
+            0.232319962,
+            0.230578702,
+            0.230343198,
+            0.230167847
+          ],
+          "relative_l2_to_qulacs": 1.2045382242684427e-15
+        },
+        {
+          "case": "qcbm17",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.109317838,
+            0.110829991,
+            0.110500718,
+            0.109390278,
+            0.109326121
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            1.045787031,
+            1.041110539,
+            1.045390097,
+            1.041298768,
+            1.040538694
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "chain20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.446981395,
+            0.447277021,
+            0.447341677,
+            0.4461171,
+            0.451418332
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm17",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.049910106,
+            0.049833264,
+            0.049708922,
+            0.049837142,
+            0.049849129
+          ]
+        },
+        {
+          "case": "qcbm20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.554617136,
+            0.555364357,
+            0.553810713,
+            0.552713137,
+            0.553254551
+          ]
+        },
+        {
+          "case": "chain20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.247677411,
+            0.248251581,
+            0.24775628,
+            0.247416742,
+            0.247761244
+          ]
+        }
+      ]
+    },
+    {
+      "threads": 1,
+      "round": 2,
+      "cpus": "12",
+      "order": [
+        "mindquantum",
+        "qulacs",
+        "moss"
+      ],
+      "runtime": {
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": "12",
+          "simulator": "mqvector",
+          "binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "native_thread_affinity": [
+            "12",
+            "12"
+          ]
+        },
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "12",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        },
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "1",
+          "blas_threads": "1",
+          "cpus": "12",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        }
+      },
+      "measurements": [
+        {
+          "case": "qcbm17",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.109770028,
+            0.109759073,
+            0.110822177,
+            0.109683406,
+            0.10989403
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            1.03280858,
+            1.025147842,
+            1.0325212,
+            1.025996245,
+            1.028443291
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "chain20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.445885519,
+            0.447147915,
+            0.448638177,
+            0.4460856,
+            0.444089419
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm17",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.050180169,
+            0.050074777,
+            0.050052302,
+            0.050029216,
+            0.05015513
+          ]
+        },
+        {
+          "case": "qcbm20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.553021692,
+            0.552033077,
+            0.552868057,
+            0.552070142,
+            0.552208541
+          ]
+        },
+        {
+          "case": "chain20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.246987876,
+            0.247727088,
+            0.246985995,
+            0.24699785,
+            0.246825042
+          ]
+        },
+        {
+          "case": "qcbm17",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.048502976,
+            0.048592411,
+            0.048478239,
+            0.048574578,
+            0.048673641
+          ],
+          "relative_l2_to_qulacs": 1.912234590717574e-15
+        },
+        {
+          "case": "qcbm20",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.520599637,
+            0.521095749,
+            0.520538657,
+            0.521665293,
+            0.523796432
+          ],
+          "relative_l2_to_qulacs": 2.0880415869003336e-15
+        },
+        {
+          "case": "chain20",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.230755064,
+            0.230603676,
+            0.233378142,
+            0.230504254,
+            0.231138312
+          ],
+          "relative_l2_to_qulacs": 1.2045382242684427e-15
+        }
+      ]
+    },
+    {
+      "threads": 1,
+      "round": 3,
+      "cpus": "12",
+      "order": [
+        "qulacs",
+        "moss",
+        "mindquantum"
+      ],
+      "runtime": {
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "12",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        },
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "1",
+          "blas_threads": "1",
+          "cpus": "12",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        },
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": "12",
+          "simulator": "mqvector",
+          "binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "native_thread_affinity": [
+            "12",
+            "12"
+          ]
+        }
+      },
+      "measurements": [
+        {
+          "case": "qcbm17",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.051771209,
+            0.051750434,
+            0.051901659,
+            0.051741504,
+            0.051864324
+          ]
+        },
+        {
+          "case": "qcbm20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.558014001,
+            0.552721251,
+            0.552771211,
+            0.553727167,
+            0.552766156
+          ]
+        },
+        {
+          "case": "chain20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.246776111,
+            0.246834872,
+            0.246940461,
+            0.246860791,
+            0.246718726
+          ]
+        },
+        {
+          "case": "qcbm17",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.048297573,
+            0.048234831,
+            0.048183553,
+            0.048185801,
+            0.048177134
+          ],
+          "relative_l2_to_qulacs": 1.912234590717574e-15
+        },
+        {
+          "case": "qcbm20",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.51842819,
+            0.520253033,
+            0.520637549,
+            0.518968231,
+            0.518915117
+          ],
+          "relative_l2_to_qulacs": 2.0880415869003336e-15
+        },
+        {
+          "case": "chain20",
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            0.230717275,
+            0.231110006,
+            0.230938187,
+            0.230402417,
+            0.230148448
+          ],
+          "relative_l2_to_qulacs": 1.2045382242684427e-15
+        },
+        {
+          "case": "qcbm17",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.110289707,
+            0.110144712,
+            0.11000189,
+            0.110052839,
+            0.110109325
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            1.035114232,
+            1.030573275,
+            1.035053329,
+            1.026628393,
+            1.025362086
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "chain20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.444963668,
+            0.445454709,
+            0.446588641,
+            0.446350609,
+            0.444576818
+          ],
+          "relative_l2_to_qulacs": 0.0
+        }
+      ]
+    },
+    {
+      "threads": 8,
+      "round": 1,
+      "cpus": "12,29,31,35,46,102,103,137",
+      "order": [
+        "moss",
+        "mindquantum",
+        "qulacs"
+      ],
+      "runtime": {
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "8",
+          "blas_threads": "1",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        },
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "simulator": "mqvector",
+          "binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "native_thread_affinity": [
+            "12",
+            "12",
+            "29",
+            "31",
+            "35",
+            "46",
+            "102",
+            "103",
+            "137"
+          ]
+        },
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        }
+      },
+      "measurements": [
+        {
+          "case": "qcbm17",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.019493829,
+            0.022409922,
+            0.023675478,
+            0.010102351,
+            0.009874759
+          ],
+          "relative_l2_to_qulacs": 1.912234590717574e-15
+        },
+        {
+          "case": "qcbm20",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.070954584,
+            0.070063904,
+            0.071402025,
+            0.070072597,
+            0.070846198
+          ],
+          "relative_l2_to_qulacs": 2.0880415869003336e-15
+        },
+        {
+          "case": "chain20",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.031753667,
+            0.031657948,
+            0.031545433,
+            0.031592212,
+            0.031762328
+          ],
+          "relative_l2_to_qulacs": 1.2045382242684427e-15
+        },
+        {
+          "case": "qcbm17",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.018465474,
+            0.018432312,
+            0.018610802,
+            0.018412358,
+            0.018400341
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.150165266,
+            0.150602043,
+            0.149927907,
+            0.153379183,
+            0.150672321
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "chain20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.067363231,
+            0.067683995,
+            0.068050149,
+            0.069072841,
+            0.071389724
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm17",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.00893213,
+            0.008948567,
+            0.008969251,
+            0.008926835,
+            0.008993686
+          ]
+        },
+        {
+          "case": "qcbm20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.073579015,
+            0.072576193,
+            0.074632708,
+            0.074458994,
+            0.073232836
+          ]
+        },
+        {
+          "case": "chain20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.033874086,
+            0.035314038,
+            0.035086225,
+            0.034405086,
+            0.03444129
+          ]
+        }
+      ]
+    },
+    {
+      "threads": 8,
+      "round": 2,
+      "cpus": "12,29,31,35,46,102,103,137",
+      "order": [
+        "mindquantum",
+        "qulacs",
+        "moss"
+      ],
+      "runtime": {
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "simulator": "mqvector",
+          "binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "native_thread_affinity": [
+            "12",
+            "12",
+            "29",
+            "31",
+            "35",
+            "46",
+            "102",
+            "103",
+            "137"
+          ]
+        },
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        },
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "8",
+          "blas_threads": "1",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        }
+      },
+      "measurements": [
+        {
+          "case": "qcbm17",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.018365078,
+            0.018354972,
+            0.018429311,
+            0.018284514,
+            0.018345356
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.149649077,
+            0.149974707,
+            0.148640193,
+            0.154560784,
+            0.149434759
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "chain20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.066649629,
+            0.06768919,
+            0.068755844,
+            0.066982387,
+            0.06939662
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm17",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.008974787,
+            0.008915319,
+            0.008942018,
+            0.00963794,
+            0.008898187
+          ]
+        },
+        {
+          "case": "qcbm20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.074771431,
+            0.074171439,
+            0.073681265,
+            0.073393262,
+            0.073860348
+          ]
+        },
+        {
+          "case": "chain20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.034482193,
+            0.03521984,
+            0.03581008,
+            0.034926855,
+            0.035098825
+          ]
+        },
+        {
+          "case": "qcbm17",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.009577633,
+            0.011476771,
+            0.009507169,
+            0.009568032,
+            0.009483687
+          ],
+          "relative_l2_to_qulacs": 1.912234590717574e-15
+        },
+        {
+          "case": "qcbm20",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.068867373,
+            0.06884846,
+            0.06903769,
+            0.06891619,
+            0.068880362
+          ],
+          "relative_l2_to_qulacs": 2.0880415869003336e-15
+        },
+        {
+          "case": "chain20",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.031284902,
+            0.031325576,
+            0.031137849,
+            0.03133446,
+            0.030976678
+          ],
+          "relative_l2_to_qulacs": 1.2045382242684427e-15
+        }
+      ]
+    },
+    {
+      "threads": 8,
+      "round": 3,
+      "cpus": "12,29,31,35,46,102,103,137",
+      "order": [
+        "qulacs",
+        "moss",
+        "mindquantum"
+      ],
+      "runtime": {
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        },
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "8",
+          "blas_threads": "1",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        },
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": "12,29,31,35,46,102,103,137",
+          "simulator": "mqvector",
+          "binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "native_thread_affinity": [
+            "12",
+            "12",
+            "29",
+            "31",
+            "35",
+            "46",
+            "102",
+            "103",
+            "137"
+          ]
+        }
+      },
+      "measurements": [
+        {
+          "case": "qcbm17",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.009758231,
+            0.009598148,
+            0.009605861,
+            0.009052999,
+            0.009092329
+          ]
+        },
+        {
+          "case": "qcbm20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.112623367,
+            0.075269075,
+            0.073982283,
+            0.073836559,
+            0.07351154
+          ]
+        },
+        {
+          "case": "chain20",
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.033756211,
+            0.035148947,
+            0.034331366,
+            0.034160525,
+            0.04009662
+          ]
+        },
+        {
+          "case": "qcbm17",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.009640137,
+            0.011831934,
+            0.009572983,
+            0.009577025,
+            0.009637114
+          ],
+          "relative_l2_to_qulacs": 1.912234590717574e-15
+        },
+        {
+          "case": "qcbm20",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.081968868,
+            0.067332144,
+            0.068164285,
+            0.067047563,
+            0.066877249
+          ],
+          "relative_l2_to_qulacs": 2.0880415869003336e-15
+        },
+        {
+          "case": "chain20",
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.03025265,
+            0.030156411,
+            0.030233878,
+            0.03031482,
+            0.030350314
+          ],
+          "relative_l2_to_qulacs": 1.2045382242684427e-15
+        },
+        {
+          "case": "qcbm17",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.045689366,
+            0.051617464,
+            0.048874934,
+            0.036741759,
+            0.017629816
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "qcbm20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.145899721,
+            0.146646895,
+            0.151484303,
+            0.147052781,
+            0.145649779
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "case": "chain20",
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.065966596,
+            0.065579449,
+            0.067016298,
+            0.065882909,
+            0.066991044
+          ],
+          "relative_l2_to_qulacs": 0.0
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "threads": 1,
+      "case": "qcbm17",
+      "gates": 697,
+      "backend": "moss",
+      "samples": 15,
+      "median_ms": 48.185801,
+      "min_ms": 47.338877000000004,
+      "max_ms": 48.673640999999996,
+      "round_medians_ms": [
+        47.369277000000004,
+        48.574578,
+        48.185801
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "qcbm17",
+      "gates": 697,
+      "backend": "mindquantum",
+      "samples": 15,
+      "median_ms": 110.00189,
+      "min_ms": 109.317838,
+      "max_ms": 110.829991,
+      "round_medians_ms": [
+        109.390278,
+        109.77002800000001,
+        110.109325
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "qcbm17",
+      "gates": 697,
+      "backend": "qulacs",
+      "samples": 15,
+      "median_ms": 50.074777,
+      "min_ms": 49.708922,
+      "max_ms": 51.901659,
+      "round_medians_ms": [
+        49.837142,
+        50.074777,
+        51.771209
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "qcbm20",
+      "gates": 820,
+      "backend": "moss",
+      "samples": 15,
+      "median_ms": 520.5386570000001,
+      "min_ms": 518.42819,
+      "max_ms": 568.057524,
+      "round_medians_ms": [
+        520.4075780000001,
+        521.095749,
+        518.968231
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "qcbm20",
+      "gates": 820,
+      "backend": "mindquantum",
+      "samples": 15,
+      "median_ms": 1032.80858,
+      "min_ms": 1025.147842,
+      "max_ms": 1045.7870309999998,
+      "round_medians_ms": [
+        1041.298768,
+        1028.443291,
+        1030.573275
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "qcbm20",
+      "gates": 820,
+      "backend": "qulacs",
+      "samples": 15,
+      "median_ms": 552.868057,
+      "min_ms": 552.033077,
+      "max_ms": 558.014001,
+      "round_medians_ms": [
+        553.810713,
+        552.2085410000001,
+        552.771211
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "chain20",
+      "gates": 390,
+      "backend": "moss",
+      "samples": 15,
+      "median_ms": 230.603676,
+      "min_ms": 230.148448,
+      "max_ms": 233.378142,
+      "round_medians_ms": [
+        230.416038,
+        230.755064,
+        230.717275
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "chain20",
+      "gates": 390,
+      "backend": "mindquantum",
+      "samples": 15,
+      "median_ms": 446.350609,
+      "min_ms": 444.08941899999996,
+      "max_ms": 451.41833199999996,
+      "round_medians_ms": [
+        447.277021,
+        446.0856,
+        445.454709
+      ]
+    },
+    {
+      "threads": 1,
+      "case": "chain20",
+      "gates": 390,
+      "backend": "qulacs",
+      "samples": 15,
+      "median_ms": 246.987876,
+      "min_ms": 246.718726,
+      "max_ms": 248.251581,
+      "round_medians_ms": [
+        247.75628,
+        246.987876,
+        246.83487200000002
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "qcbm17",
+      "gates": 697,
+      "backend": "moss",
+      "samples": 15,
+      "median_ms": 9.640137,
+      "min_ms": 9.483687,
+      "max_ms": 23.675478,
+      "round_medians_ms": [
+        19.493829,
+        9.568032,
+        9.637114
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "qcbm17",
+      "gates": 697,
+      "backend": "mindquantum",
+      "samples": 15,
+      "median_ms": 18.429311000000002,
+      "min_ms": 17.629815999999998,
+      "max_ms": 51.617464,
+      "round_medians_ms": [
+        18.432312,
+        18.354972,
+        45.689366
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "qcbm17",
+      "gates": 697,
+      "backend": "qulacs",
+      "samples": 15,
+      "median_ms": 8.974787,
+      "min_ms": 8.898187,
+      "max_ms": 9.758230999999999,
+      "round_medians_ms": [
+        8.948566999999999,
+        8.942018,
+        9.598148
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "qcbm20",
+      "gates": 820,
+      "backend": "moss",
+      "samples": 15,
+      "median_ms": 68.91619,
+      "min_ms": 66.877249,
+      "max_ms": 81.968868,
+      "round_medians_ms": [
+        70.846198,
+        68.880362,
+        67.332144
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "qcbm20",
+      "gates": 820,
+      "backend": "mindquantum",
+      "samples": 15,
+      "median_ms": 149.927907,
+      "min_ms": 145.649779,
+      "max_ms": 154.560784,
+      "round_medians_ms": [
+        150.60204299999998,
+        149.649077,
+        146.646895
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "qcbm20",
+      "gates": 820,
+      "backend": "qulacs",
+      "samples": 15,
+      "median_ms": 73.860348,
+      "min_ms": 72.576193,
+      "max_ms": 112.623367,
+      "round_medians_ms": [
+        73.579015,
+        73.860348,
+        73.982283
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "chain20",
+      "gates": 390,
+      "backend": "moss",
+      "samples": 15,
+      "median_ms": 31.284902000000002,
+      "min_ms": 30.156411000000002,
+      "max_ms": 31.762328,
+      "round_medians_ms": [
+        31.657947999999998,
+        31.284902000000002,
+        30.25265
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "chain20",
+      "gates": 390,
+      "backend": "mindquantum",
+      "samples": 15,
+      "median_ms": 67.363231,
+      "min_ms": 65.579449,
+      "max_ms": 71.389724,
+      "round_medians_ms": [
+        68.050149,
+        67.68919,
+        65.966596
+      ]
+    },
+    {
+      "threads": 8,
+      "case": "chain20",
+      "gates": 390,
+      "backend": "qulacs",
+      "samples": 15,
+      "median_ms": 34.926854999999996,
+      "min_ms": 33.756211,
+      "max_ms": 40.09662,
+      "round_medians_ms": [
+        34.44129,
+        35.098825,
+        34.331366
+      ]
+    }
+  ],
+  "host": {
+    "cpu_model": "Intel Xeon Platinum 8457C",
+    "architecture": "x86_64",
+    "kernel": "Linux 6.8.0-138-generic",
+    "sockets": 2,
+    "threads_per_core": 2,
+    "l2_mib_per_core": 2,
+    "l3_mib_per_socket": 97.5
+  },
+  "cpu_topology": {
+    "12": {
+      "socket": 0,
+      "core": 12,
+      "numa_node": 0,
+      "thread_siblings": "12,108"
+    },
+    "29": {
+      "socket": 0,
+      "core": 29,
+      "numa_node": 0,
+      "thread_siblings": "29,125"
+    },
+    "31": {
+      "socket": 0,
+      "core": 31,
+      "numa_node": 0,
+      "thread_siblings": "31,127"
+    },
+    "35": {
+      "socket": 0,
+      "core": 35,
+      "numa_node": 0,
+      "thread_siblings": "35,131"
+    },
+    "46": {
+      "socket": 0,
+      "core": 46,
+      "numa_node": 0,
+      "thread_siblings": "46,142"
+    },
+    "102": {
+      "socket": 0,
+      "core": 6,
+      "numa_node": 0,
+      "thread_siblings": "6,102"
+    },
+    "103": {
+      "socket": 0,
+      "core": 7,
+      "numa_node": 0,
+      "thread_siblings": "7,103"
+    },
+    "137": {
+      "socket": 0,
+      "core": 41,
+      "numa_node": 0,
+      "thread_siblings": "41,137"
+    }
+  },
+  "archive_notes": [
+    "The MOSSQuantum source path is relative to the repository root.",
+    "Host and CPU topology were recorded on the benchmark machine."
+  ]
+}

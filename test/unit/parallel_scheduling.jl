@@ -25,6 +25,82 @@ function cnot_permutation(n, control, target)
 end
 end
 
+@testset "CPU circuit workers reuse tasks and stop after a failed gate" begin
+    workers = min(Threads.nthreads(), 4)
+    if workers > 1
+        first_gate = Vector{Task}(undef, workers)
+        second_gate = similar(first_gate)
+        visit(first, last, owners) = (owners[first + 1] = current_task())
+        job = MOSSQuantum._cpu_gate_job
+        run = MOSSQuantum._run_cpu_gate_jobs!
+        before = job(workers, workers, visit, first_gate; min_work=1)
+        after = job(workers, workers, visit, second_gate; min_work=1)
+        @test run([before, after])
+        @test length(unique(first_gate)) == workers
+        @test first_gate == second_gate
+        nested = Ref(true)
+        Threads.@threads :static for _ in 1:1
+            nested[] = run([before, after])
+        end
+        @test !nested[]
+
+        fail(first, last) = first == 0 && error("partition failed")
+        failed = job(workers, workers, fail; min_work=1)
+        reached = zeros(Int, workers)
+        next = job(workers, workers, (first, last) -> (reached[first + 1] = 1);
+                   min_work=1)
+        @test_throws CompositeException run([before, failed, next])
+        @test all(iszero, reached)
+    end
+end
+
+@testset "CPU circuit jobs use the selected worker count" begin
+    n = 17
+    data = zeros(ComplexF64, 1 << n)
+    prepare_job = MOSSQuantum._prepare_cpu_gate_job
+    mixed = QCircuit(repeat(Gate[RxGate(1, 0.31), CNOTGate(n, 1),
+                                 RyGate(n, 0.77), RzGate(2, -0.23)], 4))
+    homogeneous = QCircuit(fill(RzGate(n, 0.31), 16))
+
+    for circuit in (mixed, homogeneous)
+        workers = maximum(gate -> prepare_job(gate, data).partitions, circuit)
+        jobs = MOSSQuantum._prepare_cpu_gate_jobs(circuit, data)
+        @test length(jobs) == length(circuit)
+        @test [job.partitions for job in jobs] == fill(workers, length(circuit))
+        @test all(job -> 1 <= job.partitions <= min(job.iterations, Threads.nthreads()), jobs)
+    end
+end
+
+@testset "CPU circuit scheduling preserves cross-partition gate dependencies" begin
+    n = 18
+    circuit = QCircuit(repeat([RxGate(1, 0.31), CNOTGate(n, 1),
+                               RyGate(n, 0.77), RzGate(2, -0.23)], 6))
+    rng = MersenneTwister(3048)
+    cases = map((ComplexF32, ComplexF64)) do T
+        initial = randn(rng, T, 1 << n)
+        reference = StateVector(copy(initial), n)
+        for gate in circuit
+            apply!(gate, reference)
+        end
+        state = StateVector(copy(initial), n)
+        @test apply!(circuit, state; reuse_gate_workers=true) === state
+        @test storage(state) == storage(reference)
+        copyto!(storage(state), initial)
+        if Threads.nthreads() > 1
+            @test MOSSQuantum._try_apply_cpu_gate_jobs!(circuit, state)
+            @test storage(state) == storage(reference)
+            copyto!(storage(state), initial)
+        end
+        return state, reference
+    end
+    concurrent = map(cases) do (state, reference)
+        Threads.@spawn storage(apply!(circuit, state; reuse_gate_workers=true)) == storage(reference)
+    end
+    for task in concurrent
+        @test fetch(task)
+    end
+end
+
 @testset "Bounded CPU scheduling" begin
     task_count = MOSSQuantum._parallel_task_count
     run = MOSSQuantum.parallel_run

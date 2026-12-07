@@ -1,0 +1,258 @@
+{
+  "warmups": 1,
+  "samples": 3,
+  "fixture": {
+    "qubits": 25,
+    "gates": 75,
+    "gate_sha256": "b32010d79fe541f59f613109a653562b01b18f0858063ec09c909c6eac60ac0c",
+    "initial_sha256": "8c481e751a4027edfd75298206e657931b0c7f3c50fb7b8561f335487306e70e"
+  },
+  "name": "qcbm25-prefix",
+  "runs": [
+    {
+      "threads": 1,
+      "runtime": {
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "1",
+          "blas_threads": "1",
+          "cpus": "51",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        },
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "51",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        },
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": [
+            51
+          ],
+          "vector_binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "timed_cpu_ticks": {
+            "51": 1189
+          },
+          "backend": "mqvector",
+          "state_setup": "native set_qs then copy, excluded from the timer",
+          "affinity_masks": [
+            "51",
+            "51"
+          ],
+          "exact_initial_round_trip": true
+        }
+      },
+      "measurements": [
+        {
+          "backend": "moss",
+          "mode": "default",
+          "seconds": [
+            3.094773106,
+            3.141914942,
+            3.051828786
+          ],
+          "relative_l2_to_qulacs": 5.559129860936535e-16
+        },
+        {
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            4.045382576,
+            3.939938492,
+            3.929482676
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            3.208005736,
+            3.077372736,
+            3.116162016
+          ],
+          "relative_l2_to_qulacs": 0.0
+        }
+      ],
+      "round": 1,
+      "cpus": "51",
+      "order": [
+        "moss",
+        "mindquantum",
+        "qulacs"
+      ]
+    },
+    {
+      "threads": 8,
+      "runtime": {
+        "moss": {
+          "version": "1.13.3",
+          "package_version": "0.1.2",
+          "source": "src/MOSSQuantum.jl",
+          "threads": "8",
+          "blas_threads": "1",
+          "cpus": "51,54,60,75,88,146,158,183",
+          "source_sha256": "00bdf34e1b85efb5d0edaf87076d584daf6f73a829bc75eed799f796546ce6a4"
+        },
+        "qulacs": {
+          "version": "0.6.14",
+          "numpy": "2.2.6",
+          "cpus": "51,54,60,75,88,146,158,183",
+          "binary_sha256": "67ea46c0f7f0a925443028fe67694a3f03b0b87b0c439b1b3b0dd87967aa215f"
+        },
+        "mindquantum": {
+          "version": "0.12.0",
+          "numpy": "2.2.6",
+          "cpus": [
+            51,
+            54,
+            60,
+            75,
+            88,
+            146,
+            158,
+            183
+          ],
+          "vector_binary_sha256": "9b23370ef48f99b83611258aac993ba12157b0b2b4141c54a4e32e3fc3c5621e",
+          "timed_cpu_ticks": {
+            "51": 200,
+            "54": 198,
+            "60": 200,
+            "75": 200,
+            "88": 200,
+            "146": 198,
+            "158": 201,
+            "183": 202
+          },
+          "backend": "mqvector",
+          "state_setup": "native set_qs then copy, excluded from the timer",
+          "affinity_masks": [
+            "51",
+            "51",
+            "54",
+            "60",
+            "75",
+            "88",
+            "146",
+            "158",
+            "183"
+          ],
+          "exact_initial_round_trip": true
+        }
+      },
+      "measurements": [
+        {
+          "backend": "moss",
+          "mode": "reuse",
+          "seconds": [
+            0.564822851,
+            0.54327541,
+            0.5561711
+          ],
+          "relative_l2_to_qulacs": 5.559129860936535e-16
+        },
+        {
+          "backend": "mindquantum",
+          "mode": "default",
+          "seconds": [
+            0.714758204,
+            0.655075473,
+            0.652578615
+          ],
+          "relative_l2_to_qulacs": 0.0
+        },
+        {
+          "backend": "qulacs",
+          "mode": "default",
+          "seconds": [
+            0.618621079,
+            0.614298376,
+            0.621736735
+          ],
+          "relative_l2_to_qulacs": 0.0
+        }
+      ],
+      "round": 1,
+      "cpus": "51,54,60,75,88,146,158,183",
+      "order": [
+        "qulacs",
+        "mindquantum",
+        "moss"
+      ]
+    }
+  ],
+  "manifest_sha256": "5a855f524faed54453e954561b8b1c4a615562e457ac608b134872652e072f11",
+  "driver_sha256": {
+    "mindquantum_worker.py": "11642f072215737aa754f5c140ee6b4e41b7201f99ca608734bb160d8f54d798",
+    "moss.jl": "466d77fcb4e4fb567fcb2009f4822d59391d09c6d11fb010173480cdfb517aa8",
+    "compare_qulacs_cpu.py": "e2350bb6cbe3b7e0c72e873f001b2e05a9f884173862932d6e22c93154adaf6d"
+  },
+  "host": {
+    "cpu_model": "Intel Xeon Platinum 8457C",
+    "architecture": "x86_64",
+    "kernel": "Linux 6.8.0-138-generic",
+    "sockets": 2,
+    "threads_per_core": 2,
+    "l2_mib_per_core": 2,
+    "l3_mib_per_socket": 97.5
+  },
+  "cpu_topology": {
+    "51": {
+      "socket": 1,
+      "core": 3,
+      "numa_node": 1,
+      "thread_siblings": "51,147"
+    },
+    "54": {
+      "socket": 1,
+      "core": 6,
+      "numa_node": 1,
+      "thread_siblings": "54,150"
+    },
+    "60": {
+      "socket": 1,
+      "core": 12,
+      "numa_node": 1,
+      "thread_siblings": "60,156"
+    },
+    "75": {
+      "socket": 1,
+      "core": 27,
+      "numa_node": 1,
+      "thread_siblings": "75,171"
+    },
+    "88": {
+      "socket": 1,
+      "core": 40,
+      "numa_node": 1,
+      "thread_siblings": "88,184"
+    },
+    "146": {
+      "socket": 1,
+      "core": 2,
+      "numa_node": 1,
+      "thread_siblings": "50,146"
+    },
+    "158": {
+      "socket": 1,
+      "core": 14,
+      "numa_node": 1,
+      "thread_siblings": "62,158"
+    },
+    "183": {
+      "socket": 1,
+      "core": 39,
+      "numa_node": 1,
+      "thread_siblings": "87,183"
+    }
+  },
+  "archive_notes": [
+    "The MOSSQuantum source path is relative to the repository root.",
+    "Host and CPU topology were recorded on the benchmark machine.",
+    "Run order and round number are from the recorded launch commands."
+  ]
+}

@@ -36,6 +36,8 @@ include("unit/parallel_scheduling.jl")
 @testset "test quantum gate operations" begin
     include("unit/gate_operations.jl")
     include("unit/high_qubit_gates.jl")
+    include("unit/rz_gate.jl")
+    include("unit/rotation_gates.jl")
 end
 
 @testset "test quantum state initialization" begin

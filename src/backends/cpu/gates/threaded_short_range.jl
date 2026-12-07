@@ -4,7 +4,8 @@
 """
     applys when key > 3, U is the transposed op
 """
-function _apply_onebody_gate_H!(key::Int, U::AbstractMatrix, v::AbstractVector)
+function _apply_onebody_gate_H!(key::Int, U::AbstractMatrix, v::AbstractVector,
+                                schedule::F=parallel_run) where {F<:Function}
     L = length(v)
     sizek = 1 << (key - 1)
     mask0 = sizek - 1
@@ -35,14 +36,15 @@ function _apply_onebody_gate_H!(key::Int, U::AbstractMatrix, v::AbstractVector)
     #     # println("1*****************************")
     #     f(0, total_itr-1, sizek, mask0, mask1, U, v)
     # end
-    parallel_run(total_itr, Threads.nthreads(), f, sizek, mask0, mask1, U, v;
-                 min_work=_CPU_DENSE_GATE_MIN_WORK)
+    schedule(total_itr, Threads.nthreads(), f, sizek, mask0, mask1, U, v;
+             min_work=_CPU_DENSE_GATE_MIN_WORK)
 end
 
 """
     applys when key <= 3, U is the transposed op
 """
-function _apply_onebody_gate_L!(key::Int, U::AbstractMatrix, v::AbstractVector)
+function _apply_onebody_gate_L!(key::Int, U::AbstractMatrix, v::AbstractVector,
+                                schedule::F=parallel_run) where {F<:Function}
     L = length(v)
     f1(ist::Int, ifn::Int, mat::AbstractMatrix, p::AbstractVector) = begin
         @inbounds for i in ist:ifn
@@ -95,14 +97,15 @@ function _apply_onebody_gate_L!(key::Int, U::AbstractMatrix, v::AbstractVector)
     #     # println("1*****************************")
     #     f(0, total_itr-1, U, v)
     # end
-    parallel_run(total_itr, Threads.nthreads(), f, U, v; min_work=_CPU_DENSE_GATE_MIN_WORK)
+    schedule(total_itr, Threads.nthreads(), f, U, v; min_work=_CPU_DENSE_GATE_MIN_WORK)
 end
 
-function _apply_gate_threaded2!(q0::Int, U::AbstractMatrix, v::AbstractVector)
+function _apply_gate_threaded2!(q0::Int, U::AbstractMatrix, v::AbstractVector,
+                                schedule::F=parallel_run) where {F<:Function}
     if q0 > 3
-        return _apply_onebody_gate_H!(q0, SMatrix{2,2, eltype(v)}(transpose(U)), v)
+        return _apply_onebody_gate_H!(q0, SMatrix{2,2, eltype(v)}(transpose(U)), v, schedule)
     else
-        return _apply_onebody_gate_L!(q0, SMatrix{2,2, eltype(v)}(U), v)
+        return _apply_onebody_gate_L!(q0, SMatrix{2,2, eltype(v)}(U), v, schedule)
     end
 end
 

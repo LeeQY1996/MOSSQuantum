@@ -41,7 +41,15 @@ Rx(θ::Number) = (theta = θ/2;  [cos(theta) -im*sin(theta); -im*sin(theta) cos(
 
 Ry(θ::Number) = (theta = θ/2; [cos(theta) -sin(theta); sin(theta) cos(theta)])
 
-Rz(θ::Number) = (theta = θ/2;  [exp(-im*theta) 0; 0 exp(im*theta)])
+function _rz_phases(θ::Number)
+    half_angle = θ / 2
+    return exp(-im * half_angle), exp(im * half_angle)
+end
+
+function Rz(θ::Number)
+    low, high = _rz_phases(θ)
+    return [low 0; 0 high]
+end
 
 function CONTROL(u::AbstractMatrix)
 	(size(u, 1) == size(u, 2)) || error("must be a square matrix.")

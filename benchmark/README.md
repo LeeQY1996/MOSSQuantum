@@ -16,6 +16,40 @@ The generated `benchmark/Manifest.toml` records the resolved dependencies for a 
 
 ## Run the workloads
 
+### Unfused CPU circuits against Qulacs
+
+On Linux, use a Python environment with NumPy and a CPU/OpenMP build of Qulacs.
+Run from the MOSSQuantum repository root after preparing the Julia benchmark environment.
+
+```bash
+python benchmark/compare_qulacs_cpu.py --output /tmp/moss-qulacs-cpu-before.json
+```
+
+The default suite contains 17- and 20-qubit QCBM circuits and a 20-qubit open chain.
+It runs one thread and up to eight threads on distinct physical cores on one socket.
+Use `--cpus 12,29,31,35,46,102,103,137` to specify the core order on a matching
+host and `--threads 1 2 4 8` to measure scaling on prefixes of that list.
+`--julia-project PATH` selects another Julia project containing MOSSQuantum.
+
+Each backend runs in a fresh process with verified CPU affinity. The default is two
+warmups and five samples in each of two rounds, with backend order reversed between
+rounds. The timed calls are MOSSQuantum `apply!` and Qulacs `update_quantum_state`.
+An eligible multithreaded MOSS circuit also measures `reuse_gate_workers=true` after
+checking that the execution path is available. Circuit construction, dense
+`ComplexF64` state reset, thread binding, and full-state checks take place outside
+the timed calls. Both backends execute the same sequence of gates.
+
+The JSON includes individual samples and their median and range, runtime versions,
+CPU assignments, source and fixture fingerprints, and full-state relative L2
+errors against Qulacs. Use the same options and hardware when writing an `after`
+report. Gate-specific diagnostics are available via `--cases rx20 ry20 rz20 cnot20`.
+`--cases qcbm25-prefix` runs the first rotation block and ring entanglers at 25
+qubits. A small end-to-end check can use `--cases smoke qcbm17 --threads 1 2`
+with `--warmups 1 --samples 2 --rounds 1`.
+
+The [three-backend CPU report](../docs/performance/three-backend-cpu-2026-12-04/README.md)
+adds MindQuantum and includes the raw samples, full-state checks, and replay driver.
+
 ### Static CPU gate fusion
 
 Run `julia --project=. --threads=1 benchmark/execution_fusion.jl` from the repository root. The script compares the same fixed-gate circuits with fusion off and on, checks final states and seeded counts, and reports median wall time across seven warmed calls. The `execute` workload takes 1,000 shots on two output qubits. Both timings include block construction.

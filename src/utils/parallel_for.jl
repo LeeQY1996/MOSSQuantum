@@ -22,7 +22,7 @@ end
 _partition_boundary(total_itr, tasks, partition) = Int(div(widemul(total_itr, partition), tasks))
 
 function _run_cpu_partition(f::F, total_itr, tasks, partition, args...) where {F}
-    # This function runs in a fresh worker task, so the marker needs no reset.
+    # Worker tasks keep the marker for their lifetime.
     task_local_storage(_CPU_PARALLEL_ACTIVE, true)
     first = _partition_boundary(total_itr, tasks, partition)
     last = _partition_boundary(total_itr, tasks, partition + 1) - 1
@@ -44,6 +44,73 @@ function parallel_run(total_itr::Int, n_threads::Int, f::F, args...;
         Threads.@spawn _run_cpu_partition(f, total_itr, tasks, partition, args...)
     end
     return nothing
+end
+
+struct _CPUGateJob{F,A<:Tuple}
+    iterations::Int
+    partitions::Int
+    kernel::F
+    args::A
+end
+
+function _cpu_gate_job(total::Int, threads::Int, f::F, args...;
+                       min_work::Int=MIN_SIZE, max_tasks::Int=threads) where {F}
+    partitions = _cpu_partition_count(total, threads, min_work, max_tasks)
+    return _CPUGateJob(total, partitions, f, args)
+end
+
+function _run_cpu_gate_partition!(job::_CPUGateJob, partition)
+    _run_cpu_partition(job.kernel, job.iterations, job.partitions, partition, job.args...)
+    return nothing
+end
+
+function _wait_for_cpu_gate!(arrivals, aborted, target)
+    # The last arrival publishes all writes before any worker starts the next gate.
+    Threads.atomic_add!(arrivals, 1)
+    # Spin briefly for near-simultaneous arrivals, then let other tasks run.
+    for _ in 1:512
+        arrivals[] >= target && return !aborted[]
+        aborted[] && return false
+        GC.safepoint()
+    end
+    while arrivals[] < target && !aborted[]
+        yield()
+    end
+    return !aborted[]
+end
+
+function _run_cpu_gate_worker!(jobs, partition, workers, arrivals, aborted)
+    try
+        for (index, job) in enumerate(jobs)
+            if partition < job.partitions
+                _run_cpu_gate_partition!(job, partition)
+            end
+            _wait_for_cpu_gate!(arrivals, aborted, workers * index) || break
+        end
+    catch
+        aborted[] = true
+        rethrow()
+    end
+    return nothing
+end
+
+function _run_cpu_gate_jobs!(jobs)
+    workers = maximum(job -> job.partitions, jobs)
+    arrivals = Threads.Atomic{Int}(0)
+    aborted = Threads.Atomic{Bool}(false)
+    try
+        Threads.@threads :static for partition in 0:workers-1
+            _run_cpu_gate_worker!(jobs, partition, workers, arrivals, aborted)
+        end
+    catch error
+        # Nested or concurrent @threads regions reject :static before running a worker.
+        if error isa ErrorException &&
+           error.msg == "`@threads :static` cannot be used concurrently or nested"
+            return false
+        end
+        rethrow()
+    end
+    return true
 end
 
 """
